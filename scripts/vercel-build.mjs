@@ -2,9 +2,9 @@
 /**
  * Vercel Build Output API (v3) builder for the Vite SPA + Hono/tRPC API.
  *
- * Why a custom builder: this repo keeps many shared modules under /api, which
- * Vercel's default "/api/*.ts = one function" convention would mis-detect.
- * We emit a single serverless function and static assets instead.
+ * Why a custom builder: backend sources live under /server (not /api) so Vercel
+ * Hobby does not auto-create one function per file. We emit a single serverless
+ * function that still serves HTTP routes under /api/*.
  */
 import { build as esbuild } from "esbuild";
 import { cpSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
@@ -41,7 +41,7 @@ cpSync(viteOut, staticDir, { recursive: true });
 
 console.log("[vercel-build] bundling Hono API…");
 await esbuild({
-  entryPoints: [resolve(root, "api/vercel.ts")],
+  entryPoints: [resolve(root, "server/vercel.ts")],
   outfile: resolve(funcDir, "index.js"),
   platform: "node",
   target: "node22",

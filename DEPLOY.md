@@ -5,8 +5,9 @@
 - Build: `node scripts/vercel-build.mjs` (see `vercel.json`)
 - Emits `.vercel/output` with:
   - `static/` — Vite SPA (`dist/public`)
-  - `functions/api.func/` — bundled Hono/tRPC handler (`api/vercel.ts`)
+  - `functions/api.func/` — bundled Hono/tRPC handler (`server/vercel.ts`)
 - Routes: filesystem → `/api/*` to the function → SPA fallback to `index.html`
+- Backend source lives in `server/` (not `api/`) to avoid Vercel Hobby’s 12-function limit from auto-detecting every file
 
 ## Database
 
@@ -17,7 +18,7 @@
 ## AI
 
 - Model: **Gemini 3.8 Flash** (`gemini-3.8-flash` / Gateway `google/gemini-3.8-flash`)
-- Implementation: `api/lib/llm.ts`
+- Implementation: `server/lib/llm.ts`
 
 ## Required secrets on Vercel
 

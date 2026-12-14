@@ -1,6 +1,6 @@
 /**
  * Long-running Node entry (Render / `npm start`).
- * Vercel uses api/vercel.ts instead and must not import this file.
+ * Vercel uses server/vercel.ts instead and must not import this file.
  */
 import app from "./boot";
 import { env } from "./lib/env";

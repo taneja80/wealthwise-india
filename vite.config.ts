@@ -80,7 +80,9 @@ export default defineConfig(async ({ command }) => {
   }
   return {
     plugins: [
-      devServer({ entry: "api/boot.ts", exclude: [/^\/(?!api\/).*$/] }),
+      // Backend lives in server/ (not /api) so Vercel Hobby does not treat every
+      // source file as its own Serverless Function. HTTP routes remain /api/*.
+      devServer({ entry: "server/boot.ts", exclude: [/^\/(?!api\/).*$/] }),
       react()],
     server: {
       port: 3000,
