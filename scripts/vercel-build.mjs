@@ -7,11 +7,15 @@
  * function that still serves HTTP routes under /api/*.
  */
 import { build as esbuild } from "esbuild";
-import { cpSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { vercelFuncConfig } from "./vercel-func-config.mjs";
+
+/** @see scripts/vercel-func-config.json — useWebApi is required for Hono Response. */
+const vercelFuncConfig = JSON.parse(
+  readFileSync(resolve(__dirname, "vercel-func-config.json"), "utf8"),
+);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
