@@ -78,12 +78,6 @@ export const navGroups: NavGroup[] = [
         icon: Calculator,
         description: "Old vs new regime comparison",
       },
-      {
-        label: "Allocation",
-        path: "/allocation",
-        icon: PieChart,
-        description: "Recommended mix by goal",
-      },
     ],
   },
   {
@@ -101,6 +95,12 @@ export const navGroups: NavGroup[] = [
         path: "/assets",
         icon: Landmark,
         description: "Review imported investments",
+      },
+      {
+        label: "Allocation",
+        path: "/allocation",
+        icon: PieChart,
+        description: "Target mix vs actual holdings",
       },
       {
         label: "MF Search",
@@ -207,7 +207,7 @@ export const setupSteps = [
   },
 ] as const;
 
-/** Import → Holdings — the “put my money in” portfolio journey */
+/** Import → Holdings → Align → Funds — portfolio / MF journey */
 export const portfolioSteps = [
   {
     id: "import",
@@ -220,6 +220,18 @@ export const portfolioSteps = [
     label: "Holdings",
     description: "Review values, SIPs & P&L",
     path: "/assets",
+  },
+  {
+    id: "align",
+    label: "Align",
+    description: "Target mix vs actuals",
+    path: "/allocation",
+  },
+  {
+    id: "funds",
+    label: "Funds",
+    description: "Find MFs to fill gaps",
+    path: "/mf-search",
   },
 ] as const;
 

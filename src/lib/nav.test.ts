@@ -17,13 +17,21 @@ describe("navGroups", () => {
     ]);
   });
 
-  it("keeps Import and Holdings adjacent in the portfolio group", () => {
+  it("orders portfolio: Import → Holdings → Allocation → MF Search", () => {
     const portfolio = navGroups.find((g) => g.id === "portfolio");
     expect(portfolio).toBeDefined();
     const paths = portfolio!.items.map((i) => i.path);
     expect(paths.indexOf("/import")).toBeLessThan(paths.indexOf("/assets"));
+    expect(paths.indexOf("/assets")).toBeLessThan(paths.indexOf("/allocation"));
+    expect(paths.indexOf("/allocation")).toBeLessThan(paths.indexOf("/mf-search"));
     expect(paths).toContain("/import");
     expect(paths).toContain("/assets");
+    expect(paths).toContain("/allocation");
+  });
+
+  it("keeps Allocation out of the Plan group", () => {
+    const plan = navGroups.find((g) => g.id === "plan");
+    expect(plan!.items.map((i) => i.path)).not.toContain("/allocation");
   });
 
   it("exposes unique paths across flatNavItems", () => {
@@ -43,8 +51,18 @@ describe("setup and portfolio steps", () => {
     ]);
   });
 
-  it("orders portfolio journey: import → holdings", () => {
-    expect(portfolioSteps.map((s) => s.id)).toEqual(["import", "holdings"]);
-    expect(portfolioSteps.map((s) => s.path)).toEqual(["/import", "/assets"]);
+  it("orders portfolio journey: import → holdings → align → funds", () => {
+    expect(portfolioSteps.map((s) => s.id)).toEqual([
+      "import",
+      "holdings",
+      "align",
+      "funds",
+    ]);
+    expect(portfolioSteps.map((s) => s.path)).toEqual([
+      "/import",
+      "/assets",
+      "/allocation",
+      "/mf-search",
+    ]);
   });
 });
