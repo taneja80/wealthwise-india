@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,12 +22,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { PortfolioJourney } from "@/components/PortfolioJourney";
 import { motion } from "framer-motion";
 import {
   Upload,
   FileText,
   CheckCircle2,
   Trash2,
+  ArrowRight,
+  Landmark,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { toast } from "sonner";
@@ -77,11 +81,16 @@ type ParsedHolding = {
 
 export default function ImportPage() {
   useAuth({ redirectOnUnauthenticated: true });
+  const navigate = useNavigate();
   const utils = trpc.useUtils();
+
+  const { data: existingHoldings } = trpc.asset.listHoldings.useQuery();
+  const existingCount = existingHoldings?.length ?? 0;
 
   const [rawText, setRawText] = useState("");
   const [preview, setPreview] = useState<ParsedHolding[]>([]);
   const [replaceExisting, setReplaceExisting] = useState(false);
+  const [importedCount, setImportedCount] = useState(0);
   const [step, setStep] = useState<"paste" | "preview" | "done">("paste");
 
   const parseMutation = trpc.import.parseCAS.useMutation({
@@ -101,6 +110,7 @@ export default function ImportPage() {
   const importMutation = trpc.import.bulkImport.useMutation({
     onSuccess: (data) => {
       toast.success(`${data.imported} holdings imported to your portfolio.`);
+      setImportedCount(data.imported);
       setStep("done");
       utils.asset.listHoldings.invalidate();
     },
@@ -139,20 +149,43 @@ export default function ImportPage() {
     );
   };
 
+  const resetImport = () => {
+    setStep("paste");
+    setRawText("");
+    setPreview([]);
+    setImportedCount(0);
+    setReplaceExisting(false);
+  };
+
   const totalValue = preview.reduce((sum, h) => sum + h.currentValue, 0);
   const totalSip = preview.reduce((sum, h) => sum + h.monthlySip, 0);
+  const hasHoldings = existingCount > 0 || step === "done";
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 p-4 lg:p-8">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
-        <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
-          <Upload className="w-6 h-6 text-[#d4a843]" />
-          Import Portfolio
-        </h1>
-        <p className="text-muted-foreground mt-1">
-          Paste your CDSL CAS statement, broker CSV, or a simple list of holdings
-        </p>
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
+              <Upload className="w-6 h-6 text-[#d4a843]" />
+              Import Portfolio
+            </h1>
+            <p className="text-muted-foreground mt-1">
+              Paste your CAS or broker CSV — then review everything in Holdings
+            </p>
+          </div>
+          {existingCount > 0 && step !== "done" && (
+            <Button variant="outline" asChild className="shrink-0">
+              <Link to="/assets">
+                <Landmark className="w-4 h-4 mr-1.5" />
+                View {existingCount} holding{existingCount === 1 ? "" : "s"}
+              </Link>
+            </Button>
+          )}
+        </div>
       </motion.div>
+
+      <PortfolioJourney active="import" hasHoldings={hasHoldings} />
 
       {step === "paste" && (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
@@ -185,7 +218,7 @@ export default function ImportPage() {
                 />
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button onClick={handleParse} disabled={!rawText.trim() || parseMutation.isPending}>
                   {parseMutation.isPending ? "Parsing..." : "Parse & Preview"}
                 </Button>
@@ -205,7 +238,7 @@ export default function ImportPage() {
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
           <Card>
             <CardHeader>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
                 <CardTitle className="text-lg">
                   Preview ({preview.length} holdings — Total: {formatCurrency(totalValue)})
                 </CardTitle>
@@ -268,7 +301,7 @@ export default function ImportPage() {
                 </Table>
               </div>
 
-              <div className="flex items-center justify-between mt-6 pt-4 border-t">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-6 pt-4 border-t">
                 <div className="flex items-center gap-2">
                   <Checkbox
                     id="replace"
@@ -277,10 +310,13 @@ export default function ImportPage() {
                   />
                   <Label htmlFor="replace" className="text-sm">
                     Replace all existing holdings
+                    {existingCount > 0 ? ` (${existingCount} now)` : ""}
                   </Label>
                 </div>
                 <Button onClick={handleImport} disabled={preview.length === 0 || importMutation.isPending}>
-                  {importMutation.isPending ? "Importing..." : `Import ${preview.length} Holdings`}
+                  {importMutation.isPending
+                    ? "Importing..."
+                    : `Import ${preview.length} Holdings`}
                 </Button>
               </div>
             </CardContent>
@@ -289,20 +325,26 @@ export default function ImportPage() {
       )}
 
       {step === "done" && (
-        <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}>
-          <Card className="text-center py-12">
+        <motion.div initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }}>
+          <Card className="text-center py-10 border-[#d4a843]/20">
             <CardContent className="space-y-4">
               <CheckCircle2 className="w-16 h-16 text-emerald-500 mx-auto" />
-              <h2 className="text-xl font-bold">Import Complete!</h2>
-              <p className="text-muted-foreground">
-                Your portfolio has been updated. Head to Asset Classes to view your holdings.
+              <h2 className="text-xl font-bold text-[#0f1a2e]">Import complete</h2>
+              <p className="text-muted-foreground max-w-md mx-auto">
+                {importedCount > 0
+                  ? `${importedCount} holding${importedCount === 1 ? "" : "s"} added to your portfolio. Next: review values, SIPs, and projections in Holdings.`
+                  : "Your portfolio has been updated. Next: review everything in Holdings."}
               </p>
-              <div className="flex justify-center gap-3 mt-4">
-                <Button variant="outline" onClick={() => { setStep("paste"); setRawText(""); setPreview([]); }}>
-                  Import More
+              <div className="flex flex-wrap justify-center gap-3 mt-2">
+                <Button variant="outline" onClick={resetImport}>
+                  Import more
                 </Button>
-                <Button onClick={() => window.location.href = "/assets"}>
-                  View Portfolio
+                <Button
+                  className="bg-[#1a2744] hover:bg-[#1a2744]/90"
+                  onClick={() => navigate("/assets")}
+                >
+                  View Holdings
+                  <ArrowRight className="w-4 h-4 ml-1.5" />
                 </Button>
               </div>
             </CardContent>
