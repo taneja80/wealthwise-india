@@ -146,8 +146,10 @@ Projects your income, expenses, savings, and net worth over 30 years with:
 
 ## Tax Optimization (FY 2025–26)
 
+Guided Plan journey on **Tax Planning**: Income (from Financial Profile) → Deductions → live regime Compare → actionable Next steps.
+
 ### Old vs New Regime Comparison
-Calculates tax under both regimes with the latest slabs:
+Calculates tax under both regimes with the latest slabs — side by side, with taxable income, effective rate, and marginal rate:
 
 **New Regime (FY 2025–26):**
 | Income Slab | Rate |
@@ -173,9 +175,10 @@ Standard deduction: ₹75,000 | Section 87A rebate: income ≤ ₹12L
 Standard deduction: ₹50,000 | Section 87A rebate: income ≤ ₹5L
 
 ### Smart Tax Suggestions
-- Recommends regime based on your deductions
+- Recommends regime based on your deductions, with one-click “Use this regime”
+- Live draft preview as you edit (save to lock the profile)
 - Shows savings potential using your **actual marginal tax rate** (not a generic 30%)
-- Suggests optimal 80C, 80D, NPS, HRA deductions
+- Prioritised next steps for 80C, 80D, NPS, and Advisor follow-up
 
 ---
 

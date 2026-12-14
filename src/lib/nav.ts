@@ -76,7 +76,7 @@ export const navGroups: NavGroup[] = [
         label: "Tax Planning",
         path: "/tax-planning",
         icon: Calculator,
-        description: "Old vs new regime comparison",
+        description: "Guided old vs new regime workflow",
       },
       {
         label: "Allocation",
@@ -224,3 +224,32 @@ export const portfolioSteps = [
 ] as const;
 
 export type PortfolioStepId = (typeof portfolioSteps)[number]["id"];
+
+/**
+ * In-page Tax Planning journey — Income → Deductions → Compare → Act.
+ * Paths are section anchors on `/tax-planning`.
+ */
+export const taxSteps = [
+  {
+    id: "income",
+    label: "Income",
+    description: "From Financial Profile",
+  },
+  {
+    id: "deductions",
+    label: "Deductions",
+    description: "80C, 80D, NPS, HRA",
+  },
+  {
+    id: "compare",
+    label: "Compare",
+    description: "Old vs new regime",
+  },
+  {
+    id: "act",
+    label: "Next steps",
+    description: "Save & act on tips",
+  },
+] as const;
+
+export type TaxStepId = (typeof taxSteps)[number]["id"];

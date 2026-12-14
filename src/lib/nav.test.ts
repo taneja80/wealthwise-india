@@ -4,6 +4,7 @@ import {
   navGroups,
   portfolioSteps,
   setupSteps,
+  taxSteps,
 } from "./nav";
 
 describe("navGroups", () => {
@@ -46,5 +47,14 @@ describe("setup and portfolio steps", () => {
   it("orders portfolio journey: import → holdings", () => {
     expect(portfolioSteps.map((s) => s.id)).toEqual(["import", "holdings"]);
     expect(portfolioSteps.map((s) => s.path)).toEqual(["/import", "/assets"]);
+  });
+
+  it("orders tax journey: income → deductions → compare → act", () => {
+    expect(taxSteps.map((s) => s.id)).toEqual([
+      "income",
+      "deductions",
+      "compare",
+      "act",
+    ]);
   });
 });
