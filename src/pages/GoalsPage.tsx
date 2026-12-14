@@ -7,8 +7,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Tooltip,
   TooltipContent,
@@ -165,6 +175,21 @@ function computeSIPForGap(shortfall: number, returnRate: number, years: number):
   return shortfall / (((Math.pow(1 + r, n) - 1) / r) * (1 + r));
 }
 
+/** Required monthly SIP to hit target from current savings at expected return. */
+function computeRequiredMonthlySIP(
+  target: number,
+  current: number,
+  years: number,
+  returnRate: number,
+): number {
+  if (target <= 0 || years <= 0) return 0;
+  const n = years * 12;
+  const r = returnRate / 100 / 12;
+  const futureOfCurrent = r === 0 ? current : current * Math.pow(1 + r, n);
+  const shortfall = Math.max(0, target - futureOfCurrent);
+  return computeSIPForGap(shortfall, returnRate, years);
+}
+
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   return (
     <div className="flex items-center gap-1.5">
@@ -195,6 +220,7 @@ export default function GoalsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<number | null>(null);
   const [planningGoalId, setPlanningGoalId] = useState<number | null>(null);
+  const [deleteGoalId, setDeleteGoalId] = useState<number | null>(null);
   const [includeIlliquid, setIncludeIlliquid] = useState(false);
   const [formData, setFormData] = useState({
     name: "",
@@ -242,24 +268,35 @@ export default function GoalsPage() {
   const createGoal = trpc.goals.create.useMutation({
     onSuccess: () => {
       utils.goals.list.invalidate();
+      utils.goals.trackProgress.invalidate();
       setDialogOpen(false);
+      setEditingGoal(null);
       resetForm();
+      toast.success("Goal created — track progress and build an investment plan anytime");
     },
+    onError: (err) => toast.error(err.message || "Could not create goal"),
   });
 
   const updateGoal = trpc.goals.update.useMutation({
     onSuccess: () => {
       utils.goals.list.invalidate();
+      utils.goals.trackProgress.invalidate();
       setDialogOpen(false);
       setEditingGoal(null);
       resetForm();
+      toast.success("Goal updated");
     },
+    onError: (err) => toast.error(err.message || "Could not update goal"),
   });
 
   const deleteGoal = trpc.goals.delete.useMutation({
     onSuccess: () => {
       utils.goals.list.invalidate();
+      utils.goals.trackProgress.invalidate();
+      setDeleteGoalId(null);
+      toast.success("Goal deleted");
     },
+    onError: (err) => toast.error(err.message || "Could not delete goal"),
   });
 
   const resetForm = () => {
@@ -335,6 +372,24 @@ export default function GoalsPage() {
     setDialogOpen(true);
   };
 
+  const handleDialogOpenChange = (open: boolean) => {
+    setDialogOpen(open);
+    if (!open) {
+      setEditingGoal(null);
+      resetForm();
+    }
+  };
+
+  const liveRequiredSIP = computeRequiredMonthlySIP(
+    Number(formData.targetAmount) || 0,
+    Number(formData.currentAmount) || 0,
+    Number(formData.timelineYears) || 0,
+    Number(formData.expectedReturn) || 0,
+  );
+  const canShowSIPPreview =
+    Number(formData.targetAmount) > 0 && Number(formData.timelineYears) > 0;
+  const goalPendingDelete = goals?.find((g) => g.id === deleteGoalId);
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-96">
@@ -354,10 +409,10 @@ export default function GoalsPage() {
           <div>
             <h1 className="text-2xl font-bold text-[#0f1a2e]">Financial Goals</h1>
             <p className="text-muted-foreground mt-1">
-              Define your goals and track your progress
+              Name the outcome, set the number and timeline, then fund it with a monthly SIP
             </p>
           </div>
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <Dialog open={dialogOpen} onOpenChange={handleDialogOpenChange}>
             <DialogTrigger asChild>
               <Button
                 className="bg-[#1a2744] hover:bg-[#1a2744]/90"
@@ -372,165 +427,214 @@ export default function GoalsPage() {
             </DialogTrigger>
             <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
               <DialogHeader>
-                <DialogTitle>{editingGoal ? "Edit Goal" : "Create New Goal"}</DialogTitle>
+                <DialogTitle>{editingGoal ? "Edit Goal" : "Create a Goal"}</DialogTitle>
+                <DialogDescription>
+                  {editingGoal
+                    ? "Update the target, timeline, or SIP — progress tracking updates automatically."
+                    : "Pick a template or start blank. We’ll show the monthly SIP you need as you fill numbers in."}
+                </DialogDescription>
               </DialogHeader>
-              <div className="space-y-4 pt-2">
+              <div className="space-y-5 pt-1">
                 {!editingGoal && (
-                  <div>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Label className="mb-2 block cursor-help flex items-center gap-1.5">
-                          Quick Templates
-                          <Info className="w-3 h-3 text-muted-foreground/50" />
-                        </Label>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="max-w-xs text-xs">
-                        <p>Click any template to auto-fill realistic defaults. Adjust the numbers to match your situation.</p>
-                      </TooltipContent>
-                    </Tooltip>
+                  <section className="space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      Start from a template
+                    </p>
                     <div className="grid grid-cols-2 gap-2">
                       {goalTemplates.map((template) => {
                         const Icon = template.icon;
+                        const selected =
+                          formData.name === template.name && formData.category === template.category;
                         return (
-                          <Tooltip key={template.category}>
-                            <TooltipTrigger asChild>
-                              <button
-                                onClick={() => selectTemplate(template)}
-                                className="flex items-center gap-2 p-2 rounded-lg border border-border/50 hover:border-[#d4a843]/30 hover:bg-[#d4a843]/5 transition-all text-left"
-                              >
-                                <Icon className="w-4 h-4 text-[#d4a843]" />
-                                <span className="text-sm">{template.name}</span>
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent side="top" className="text-xs">
-                              <p><span className="font-medium">Target:</span> {formatCurrency(template.defaultAmount)}</p>
-                              <p><span className="font-medium">Timeline:</span> {template.defaultYears} years</p>
-                              <p><span className="font-medium">Expected Return:</span> {template.defaultReturn}%</p>
-                            </TooltipContent>
-                          </Tooltip>
+                          <button
+                            key={template.category}
+                            type="button"
+                            onClick={() => selectTemplate(template)}
+                            className={`flex items-center gap-2 p-2.5 rounded-lg border text-left transition-all ${
+                              selected
+                                ? "border-[#d4a843] bg-[#d4a843]/10 ring-1 ring-[#d4a843]/20"
+                                : "border-border/50 hover:border-[#d4a843]/30 hover:bg-[#d4a843]/5"
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 text-[#d4a843] shrink-0" />
+                            <span className="text-sm leading-tight">{template.name}</span>
+                          </button>
                         );
                       })}
                     </div>
-                  </div>
+                  </section>
                 )}
 
-                <div className="space-y-2">
-                  <TooltipLabel label="Goal Name" tip="Give your goal a clear, memorable name" />
-                  <Input
-                    placeholder="e.g., Retirement Corpus"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
+                <section className="space-y-3">
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    1 · What are you saving for?
+                  </p>
                   <div className="space-y-2">
-                    <TooltipLabel label="Category" tip="Categories help determine the right asset allocation for each goal" />
-                    <Select
-                      value={formData.category}
-                      onValueChange={(v) => setFormData({ ...formData, category: v as any })}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="retirement">Retirement</SelectItem>
-                        <SelectItem value="education">Education</SelectItem>
-                        <SelectItem value="home">Home</SelectItem>
-                        <SelectItem value="vehicle">Vehicle</SelectItem>
-                        <SelectItem value="wedding">Wedding</SelectItem>
-                        <SelectItem value="travel">Travel</SelectItem>
-                        <SelectItem value="emergency">Emergency</SelectItem>
-                        <SelectItem value="wealth">Wealth</SelectItem>
-                        <SelectItem value="other">Other</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <TooltipLabel label="Priority" tip="High priority goals get more conservative (safer) allocations" />
-                    <Select
-                      value={formData.priority}
-                      onValueChange={(v) => setFormData({ ...formData, priority: v as any })}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="high">High</SelectItem>
-                        <SelectItem value="medium">Medium</SelectItem>
-                        <SelectItem value="low">Low</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <TooltipLabel label="Target Amount (₹)" tip="The total amount you need to fully achieve this goal" />
+                    <TooltipLabel label="Goal Name" tip="Give your goal a clear, memorable name" />
                     <Input
-                      type="number"
-                      placeholder="50,00,000"
-                      value={formData.targetAmount}
-                      onChange={(e) => setFormData({ ...formData, targetAmount: e.target.value })}
+                      placeholder="e.g., Retirement Corpus"
+                      value={formData.name}
+                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     />
                   </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <TooltipLabel label="Category" tip="Categories help determine the right asset allocation for each goal" />
+                      <Select
+                        value={formData.category}
+                        onValueChange={(v) => setFormData({ ...formData, category: v as any })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="retirement">Retirement</SelectItem>
+                          <SelectItem value="education">Education</SelectItem>
+                          <SelectItem value="home">Home</SelectItem>
+                          <SelectItem value="vehicle">Vehicle</SelectItem>
+                          <SelectItem value="wedding">Wedding</SelectItem>
+                          <SelectItem value="travel">Travel</SelectItem>
+                          <SelectItem value="emergency">Emergency</SelectItem>
+                          <SelectItem value="wealth">Wealth</SelectItem>
+                          <SelectItem value="other">Other</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <TooltipLabel label="Priority" tip="High priority goals get more conservative (safer) allocations" />
+                      <Select
+                        value={formData.priority}
+                        onValueChange={(v) => setFormData({ ...formData, priority: v as any })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="high">High</SelectItem>
+                          <SelectItem value="medium">Medium</SelectItem>
+                          <SelectItem value="low">Low</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="space-y-3">
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    2 · How much and by when?
+                  </p>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <TooltipLabel label="Target Amount (₹)" tip="The total amount you need to fully achieve this goal" />
+                      <Input
+                        type="number"
+                        placeholder="5000000"
+                        value={formData.targetAmount}
+                        onChange={(e) => setFormData({ ...formData, targetAmount: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <TooltipLabel label="Already Saved (₹)" tip="How much you have already set aside for this goal" />
+                      <Input
+                        type="number"
+                        placeholder="0"
+                        value={formData.currentAmount}
+                        onChange={(e) => setFormData({ ...formData, currentAmount: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <TooltipLabel label="Timeline (Years)" tip="Years until you need this money. Shorter timelines mean safer investments" />
+                      <Input
+                        type="number"
+                        placeholder="10"
+                        value={formData.timelineYears}
+                        onChange={(e) => setFormData({ ...formData, timelineYears: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <TooltipLabel label="Expected Return (%)" tip="Average annual return for this goal. Equity ~12%, Debt ~7%" />
+                      <Input
+                        type="number"
+                        placeholder="8"
+                        value={formData.expectedReturn}
+                        onChange={(e) => setFormData({ ...formData, expectedReturn: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <section className="space-y-3">
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    3 · How will you fund it?
+                  </p>
+                  {canShowSIPPreview && (
+                    <div className="rounded-xl border border-[#d4a843]/30 bg-[#d4a843]/5 p-3 space-y-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-xs text-muted-foreground">Suggested monthly SIP</p>
+                          <p className="text-lg font-bold text-[#0f1a2e]">
+                            {formatCurrency(Math.round(liveRequiredSIP))}
+                            <span className="text-xs font-normal text-muted-foreground">/mo</span>
+                          </p>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            To reach {formatCompact(Number(formData.targetAmount))} in {formData.timelineYears} years at {formData.expectedReturn || 0}%
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="shrink-0 border-[#d4a843]/40 text-[#d4a843] hover:bg-[#d4a843]/10"
+                          onClick={() =>
+                            setFormData({
+                              ...formData,
+                              monthlyContribution: String(Math.round(liveRequiredSIP)),
+                            })
+                          }
+                        >
+                          Use this
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                   <div className="space-y-2">
-                    <TooltipLabel label="Current Amount (₹)" tip="How much you have already saved towards this goal" />
+                    <TooltipLabel label="Your Monthly SIP (₹)" tip="What you plan to invest every month towards this goal" />
                     <Input
                       type="number"
-                      placeholder="0"
-                      value={formData.currentAmount}
-                      onChange={(e) => setFormData({ ...formData, currentAmount: e.target.value })}
+                      placeholder={canShowSIPPreview ? String(Math.round(liveRequiredSIP)) : "15000"}
+                      value={formData.monthlyContribution}
+                      onChange={(e) => setFormData({ ...formData, monthlyContribution: e.target.value })}
                     />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <TooltipLabel label="Timeline (Years)" tip="Number of years until you need this money. Shorter timelines mean safer investments" />
-                    <Input
-                      type="number"
-                      placeholder="10"
-                      value={formData.timelineYears}
-                      onChange={(e) => setFormData({ ...formData, timelineYears: e.target.value })}
-                    />
+                    {canShowSIPPreview &&
+                      Number(formData.monthlyContribution) > 0 &&
+                      Number(formData.monthlyContribution) < liveRequiredSIP * 0.95 && (
+                        <p className="text-xs text-amber-600">
+                          This SIP is below the suggested amount — you’ll likely fall short unless returns are higher.
+                        </p>
+                      )}
                   </div>
                   <div className="space-y-2">
-                    <TooltipLabel label="Expected Return (%)" tip="Average annual return you expect from investments for this goal. Equity ~12%, Debt ~7%" />
+                    <Label>Notes (optional)</Label>
                     <Input
-                      type="number"
-                      placeholder="8"
-                      value={formData.expectedReturn}
-                      onChange={(e) => setFormData({ ...formData, expectedReturn: e.target.value })}
+                      placeholder="e.g. child’s college in Delhi"
+                      value={formData.description}
+                      onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     />
                   </div>
-                </div>
-
-                <div className="space-y-2">
-                  <TooltipLabel label="Monthly Contribution (₹)" tip="How much you plan to invest every month (SIP) towards this goal" />
-                  <Input
-                    type="number"
-                    placeholder="15,000"
-                    value={formData.monthlyContribution}
-                    onChange={(e) => setFormData({ ...formData, monthlyContribution: e.target.value })}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Description (Optional)</Label>
-                  <Input
-                    placeholder="Additional details about this goal"
-                    value={formData.description}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  />
-                </div>
+                </section>
 
                 <Button
                   className="w-full bg-[#1a2744] hover:bg-[#1a2744]/90"
                   onClick={handleSubmit}
                   disabled={createGoal.isPending || updateGoal.isPending || !formData.name || !formData.targetAmount || !formData.timelineYears}
                 >
-                  {createGoal.isPending || updateGoal.isPending ? "Saving..." : editingGoal ? "Update Goal" : "Create Goal"}
+                  {createGoal.isPending || updateGoal.isPending
+                    ? "Saving..."
+                    : editingGoal
+                      ? "Save changes"
+                      : "Create goal"}
                   <ArrowRight className="w-4 h-4 ml-2" />
                 </Button>
               </div>
@@ -701,147 +805,136 @@ export default function GoalsPage() {
                     exit={{ opacity: 0, scale: 0.95 }}
                     transition={{ delay: i * 0.05 }}
                   >
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Card className="group hover:shadow-md transition-all duration-300 cursor-help">
-                          <CardContent className="p-5">
-                            <div className="flex items-start justify-between mb-4">
-                              <div className={`w-10 h-10 rounded-xl ${colorClass} flex items-center justify-center`}>
-                                <Icon className="w-5 h-5" />
-                              </div>
-                              <div className="flex items-center gap-1">
-                                {/* Status Badge */}
-                                {gt && sc && TrackIcon && (
-                                  <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${sc.color}`}>
-                                    <TrackIcon className="w-3 h-3" />
-                                    {sc.label}
-                                  </span>
-                                )}
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    startEdit(goal);
-                                  }}
-                                >
-                                  <Edit2 className="w-4 h-4 text-muted-foreground" />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    deleteGoal.mutate({ id: goal.id });
-                                  }}
-                                >
-                                  <Trash2 className="w-4 h-4 text-red-400" />
-                                </Button>
-                              </div>
-                            </div>
-
-                            <h3 className="font-semibold text-[#0f1a2e] mb-1">{goal.name}</h3>
-                            <div className="flex items-center gap-2 mb-3">
-                              <span className={`text-xs px-2 py-0.5 rounded-full ${colorClass}`}>
-                                {goal.category}
+                    <Card className="group hover:shadow-md transition-all duration-300 h-full">
+                      <CardContent className="p-5">
+                        <div className="flex items-start justify-between mb-4">
+                          <div className={`w-10 h-10 rounded-xl ${colorClass} flex items-center justify-center`}>
+                            <Icon className="w-5 h-5" />
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {gt && sc && TrackIcon && (
+                              <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${sc.color}`}>
+                                <TrackIcon className="w-3 h-3" />
+                                {sc.label}
                               </span>
-                              <span className="text-xs text-muted-foreground">{goal.timelineYears} years</span>
-                            </div>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              aria-label={`Edit ${goal.name}`}
+                              onClick={() => startEdit(goal)}
+                            >
+                              <Edit2 className="w-4 h-4 text-muted-foreground" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              aria-label={`Delete ${goal.name}`}
+                              onClick={() => setDeleteGoalId(goal.id)}
+                            >
+                              <Trash2 className="w-4 h-4 text-red-400" />
+                            </Button>
+                          </div>
+                        </div>
 
-                            {/* Progress bar */}
-                            <div className="w-full h-2 bg-muted rounded-full overflow-hidden mb-2">
-                              <div
-                                className="h-full bg-gradient-to-r from-[#d4a843] to-[#b8923d] rounded-full transition-all"
-                                style={{ width: `${Math.min(progress, 100)}%` }}
-                              />
-                            </div>
+                        <h3 className="font-semibold text-[#0f1a2e] mb-1">{goal.name}</h3>
+                        <div className="flex items-center gap-2 mb-3">
+                          <span className={`text-xs px-2 py-0.5 rounded-full capitalize ${colorClass}`}>
+                            {goal.category}
+                          </span>
+                          <span className="text-xs text-muted-foreground">{goal.timelineYears} years</span>
+                          <span className="text-xs text-muted-foreground capitalize">· {goal.priority}</span>
+                        </div>
 
+                        <div className="w-full h-2 bg-muted rounded-full overflow-hidden mb-2">
+                          <div
+                            className="h-full bg-gradient-to-r from-[#d4a843] to-[#b8923d] rounded-full transition-all"
+                            style={{ width: `${Math.min(progress, 100)}%` }}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="text-muted-foreground">
+                            {formatCurrency(goal.currentAmount)} / {formatCurrency(goal.targetAmount)}
+                          </span>
+                          <span className="font-medium text-[#d4a843]">{formatPercent(progress)}</span>
+                        </div>
+
+                        {gt && (
+                          <div className="mt-3 pt-3 border-t border-border/50 space-y-1.5">
                             <div className="flex items-center justify-between text-sm">
-                              <span className="text-muted-foreground">
-                                {formatCurrency(goal.currentAmount)} / {formatCurrency(goal.targetAmount)}
+                              <span className="text-muted-foreground">Projected</span>
+                              <span className={`font-medium ${gt.status === "ahead" || gt.status === "on_track" ? "text-emerald-600" : "text-amber-600"}`}>
+                                {formatCompact(gt.projectedValue)}
                               </span>
-                              <span className="font-medium text-[#d4a843]">{formatPercent(progress)}</span>
                             </div>
-
-                            {/* Projected value & SIP info */}
-                            {gt && (
-                              <div className="mt-3 pt-3 border-t border-border/50 space-y-1.5">
-                                <div className="flex items-center justify-between text-sm">
-                                  <span className="text-muted-foreground">Projected</span>
-                                  <span className={`font-medium ${gt.status === "ahead" || gt.status === "on_track" ? "text-emerald-600" : "text-amber-600"}`}>
-                                    {formatCompact(gt.projectedValue)}
-                                  </span>
-                                </div>
-                                {Number(goal.monthlyContribution) > 0 && (
-                                  <div className="flex items-center justify-between text-sm">
-                                    <div className="flex items-center gap-1">
-                                      <TrendingUp className="w-3 h-3 text-emerald-500" />
-                                      <span className="text-muted-foreground">SIP</span>
-                                    </div>
-                                    <span className="text-muted-foreground">
-                                      {formatCurrency(goal.monthlyContribution)}/mo
-                                    </span>
-                                  </div>
-                                )}
-                                {gt.sipGap > 0 && (
-                                  <div className="flex items-center justify-between text-sm">
-                                    <div className="flex items-center gap-1">
-                                      <TrendingDown className="w-3 h-3 text-red-400" />
-                                      <span className="text-muted-foreground">SIP gap</span>
-                                    </div>
-                                    <span className="text-red-500 font-medium">
-                                      +{formatCurrency(gt.sipGap)}/mo
-                                    </span>
-                                  </div>
-                                )}
-                                {gt.shortfall > 0 && gt.illiquidCanCover > 0 && !includeIlliquid && (
-                                  <div className="flex items-center gap-1 text-xs text-amber-600 mt-1">
-                                    <Coins className="w-3 h-3" />
-                                    <span>
-                                      Selling assets could cover {formatCompact(gt.illiquidCanCover)}
-                                    </span>
-                                  </div>
-                                )}
-                                {gt.sipGap > 0 && (
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setPlanningGoalId(goal.id);
-                                    }}
-                                    className="mt-2 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a2744] hover:bg-[#1a2744]/90 text-white text-xs font-medium transition-colors"
-                                  >
-                                    <Zap className="w-3 h-3" />
-                                    Build Investment Plan
-                                  </button>
-                                )}
+                            {gt.inflationAdjustedTarget > gt.targetAmount && (
+                              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>Inflation-adjusted target</span>
+                                <span>{formatCompact(gt.inflationAdjustedTarget)}</span>
                               </div>
                             )}
-                          </CardContent>
-                        </Card>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom" className="max-w-xs text-xs space-y-0.5">
-                        <p className="font-medium text-[#0f1a2e]">{goal.name}</p>
-                        <p>Category: {goal.category} · Priority: {goal.priority}</p>
-                        <p>Target (today): {formatCurrency(goal.targetAmount)}</p>
-                        {gt && gt.inflationAdjustedTarget > gt.targetAmount && (
-                          <p className="text-amber-600">Target (inflation-adjusted): {formatCurrency(gt.inflationAdjustedTarget)}</p>
+                            {Number(goal.monthlyContribution) > 0 ? (
+                              <div className="flex items-center justify-between text-sm">
+                                <div className="flex items-center gap-1">
+                                  <TrendingUp className="w-3 h-3 text-emerald-500" />
+                                  <span className="text-muted-foreground">Your SIP</span>
+                                </div>
+                                <span className="text-muted-foreground">
+                                  {formatCurrency(goal.monthlyContribution)}/mo
+                                </span>
+                              </div>
+                            ) : (
+                              <p className="text-xs text-amber-600">No SIP set — edit the goal to add one.</p>
+                            )}
+                            {gt.sipGap > 0 && (
+                              <div className="flex items-center justify-between text-sm">
+                                <div className="flex items-center gap-1">
+                                  <TrendingDown className="w-3 h-3 text-red-400" />
+                                  <span className="text-muted-foreground">SIP gap</span>
+                                </div>
+                                <span className="text-red-500 font-medium">
+                                  +{formatCurrency(gt.sipGap)}/mo
+                                </span>
+                              </div>
+                            )}
+                            {gt.shortfall > 0 && gt.illiquidCanCover > 0 && !includeIlliquid && (
+                              <div className="flex items-center gap-1 text-xs text-amber-600 mt-1">
+                                <Coins className="w-3 h-3" />
+                                <span>
+                                  Selling assets could cover {formatCompact(gt.illiquidCanCover)}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex gap-2 pt-1">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="flex-1 h-8 text-xs"
+                                onClick={() => startEdit(goal)}
+                              >
+                                <Edit2 className="w-3 h-3 mr-1" />
+                                Edit
+                              </Button>
+                              {gt.sipGap > 0 && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="flex-1 h-8 text-xs bg-[#1a2744] hover:bg-[#1a2744]/90"
+                                  onClick={() => setPlanningGoalId(goal.id)}
+                                >
+                                  <Zap className="w-3 h-3 mr-1" />
+                                  Plan SIP
+                                </Button>
+                              )}
+                            </div>
+                          </div>
                         )}
-                        <p>Saved: {formatCurrency(goal.currentAmount)} ({formatPercent(progress)})</p>
-                        {gt && (
-                          <>
-                            <p>Projected at maturity: {formatCurrency(gt.projectedValue)}</p>
-                            {gt.shortfall > 0 && <p className="text-red-500">Shortfall: {formatCurrency(gt.shortfall)}</p>}
-                            {gt.surplus > 0 && <p className="text-emerald-500">Surplus: {formatCurrency(gt.surplus)}</p>}
-                            <p>Required SIP: {formatCurrency(gt.requiredMonthlySIP)}/mo</p>
-                            <p>Current SIP: {formatCurrency(goal.monthlyContribution)}/mo</p>
-                          </>
-                        )}
-                        <p>Expected Return: {goal.expectedReturn}%</p>
-                        <p>Timeline: {goal.timelineYears} years</p>
-                      </TooltipContent>
-                    </Tooltip>
+                      </CardContent>
+                    </Card>
                   </motion.div>
                 );
               })}
@@ -863,16 +956,44 @@ export default function GoalsPage() {
                 </p>
                 <Button
                   className="bg-[#1a2744] hover:bg-[#1a2744]/90"
-                  onClick={() => setDialogOpen(true)}
+                  onClick={() => {
+                    setEditingGoal(null);
+                    resetForm();
+                    setDialogOpen(true);
+                  }}
                 >
                   <Plus className="w-4 h-4 mr-2" />
-                  Create First Goal
+                  Create first goal
                 </Button>
               </CardContent>
             </Card>
           </motion.div>
         )}
       </div>
+
+      <AlertDialog open={deleteGoalId !== null} onOpenChange={(open) => { if (!open) setDeleteGoalId(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this goal?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {goalPendingDelete
+                ? `"${goalPendingDelete.name}" and its progress tracking will be removed. This cannot be undone.`
+                : "This goal and its progress tracking will be removed. This cannot be undone."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 hover:bg-red-700 focus:ring-red-600"
+              onClick={() => {
+                if (deleteGoalId !== null) deleteGoal.mutate({ id: deleteGoalId });
+              }}
+            >
+              {deleteGoal.isPending ? "Deleting..." : "Delete goal"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Investment Plan Dialog */}
       {(() => {
