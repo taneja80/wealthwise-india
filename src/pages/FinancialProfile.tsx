@@ -123,6 +123,9 @@ export default function FinancialProfile() {
           animate={{ opacity: 1, y: 0 }}
         >
           <div className="mb-8">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#d4a843] mb-2">
+              Setup · Step 2 of 3
+            </p>
             <div className="flex items-center gap-2 mb-2">
               <div className="w-8 h-8 rounded-lg bg-[#1a2744] flex items-center justify-center">
                 <Wallet className="w-4 h-4 text-[#d4a843]" />
@@ -130,7 +133,7 @@ export default function FinancialProfile() {
               <h1 className="text-2xl font-bold text-[#0f1a2e]">Financial Profile</h1>
             </div>
             <p className="text-muted-foreground">
-              Enter your income, expenses, and assets for accurate projections
+              Income, expenses, and assets — the numbers behind your plan
             </p>
           </div>
 

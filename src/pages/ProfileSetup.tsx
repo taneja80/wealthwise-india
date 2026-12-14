@@ -89,14 +89,17 @@ export default function ProfileSetup() {
           animate={{ opacity: 1, y: 0 }}
         >
           <div className="mb-8">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#d4a843] mb-2">
+              Setup · Step 1 of 3
+            </p>
             <div className="flex items-center gap-2 mb-2">
               <div className="w-8 h-8 rounded-lg bg-[#1a2744] flex items-center justify-center">
                 <User className="w-4 h-4 text-[#d4a843]" />
               </div>
-              <h1 className="text-2xl font-bold text-[#0f1a2e]">Profile Setup</h1>
+              <h1 className="text-2xl font-bold text-[#0f1a2e]">Your Profile</h1>
             </div>
             <p className="text-muted-foreground">
-              Tell us about yourself to personalize your financial plan
+              Age, family, and city — used to personalize risk and planning horizons
             </p>
           </div>
 
