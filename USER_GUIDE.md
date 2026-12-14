@@ -108,6 +108,8 @@ The app tracks whether you're **Ahead**, **On Track**, **Behind**, or **At Risk*
 
 ### Asset Allocation View
 - Visual breakdown of portfolio by asset class
+- Goal-based **target vs actual** comparison (Import → Holdings → Align → Funds)
+- Actionable gaps: underweight classes deep-link to MF Search; overweight classes point back to Holdings
 - Optimal allocation recommendations based on risk tolerance:
   - Aggressive (age < 35): 70% equity, 10% debt, 5% gold, 5% real estate, 5% liquid, 5% international
   - Moderate (age 35–50): 50% equity, 25% debt, 10% gold, 10% real estate, 5% liquid, 0% international

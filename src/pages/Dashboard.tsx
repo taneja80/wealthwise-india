@@ -132,6 +132,9 @@ export default function Dashboard() {
   const { data: taxProfile } = trpc.tax.getProfile.useQuery(undefined, {
     enabled: !!user,
   });
+  const { data: gapReport } = trpc.allocation.compareToHoldings.useQuery(undefined, {
+    enabled: !!user,
+  });
 
   const ALLOC_COLORS: Record<string, string> = {
     equity: "#6366f1",
@@ -192,12 +195,18 @@ export default function Dashboard() {
   const savingsRate = monthlyIncome > 0 ? ((monthlyIncome - monthlyExpenses) / monthlyIncome) * 100 : 0;
   const hasProfile = !!userProfile && !!financialProfile;
   const showPortfolioNudge = hasProfile && totalGoals > 0 && !hasHoldings;
+  const showAlignNudge =
+    hasProfile &&
+    hasHoldings &&
+    !!gapReport?.ready &&
+    (gapReport.actions?.length ?? 0) > 0;
   const showTaxNudge =
     hasProfile &&
     monthlyIncome > 0 &&
     totalGoals > 0 &&
     !taxProfile &&
-    !showPortfolioNudge;
+    !showPortfolioNudge &&
+    !showAlignNudge;
 
   // Financial health score (0-100)
   const healthScore = (() => {
@@ -243,7 +252,17 @@ export default function Dashboard() {
     if (goalTracking?.summary?.sipGap && goalTracking.summary.sipGap > 0) {
       insights.push({ text: `Increase SIP by ${formatCurrency(goalTracking.summary.sipGap)}/mo to stay on track for all goals`, type: "info" });
     }
-    if (portfolioHealth?.needsRebalancing) {
+    if (gapReport?.ready && gapReport.actions.length > 0) {
+      const top = gapReport.actions[0];
+      const label = top.assetClass.replace("_", " ");
+      insights.push({
+        text:
+          top.action === "increase"
+            ? `${label} is underweight by ~${Math.abs(top.diffPct)}% vs goal target — find funds to close the gap`
+            : `${label} is overweight by ~${Math.abs(top.diffPct)}% vs goal target — review holdings to rebalance`,
+        type: "warning",
+      });
+    } else if (portfolioHealth?.needsRebalancing) {
       insights.push({ text: `Portfolio has drifted ${portfolioHealth.totalDriftPct}% from optimal allocation — consider rebalancing`, type: "warning" });
     }
     if (portfolioHealth?.concentrationAlerts && portfolioHealth.concentrationAlerts.length > 0) {
@@ -402,8 +421,50 @@ export default function Dashboard() {
           </motion.div>
         )}
 
-        {showTaxNudge && (
+        {showAlignNudge && (
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.13 }}>
+            <Card className="border-[#d4a843]/30 bg-gradient-to-r from-[#d4a843]/10 via-transparent to-[#1a2744]/5 overflow-hidden">
+              <CardContent className="p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-[#d4a843]/15 flex items-center justify-center shrink-0">
+                      <PieChart className="w-5 h-5 text-[#d4a843]" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-[#0f1a2e]">Close allocation gaps</h3>
+                      <p className="text-sm text-muted-foreground">
+                        {gapReport!.actions.length} asset class
+                        {gapReport!.actions.length === 1 ? "" : "es"} off your goal target
+                        {gapReport!.comparison
+                          ? ` (~${gapReport!.comparison.totalAbsDiffPct}% drift)`
+                          : ""}
+                        . Align mix, then fill underweights with mutual funds.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <Button asChild className="bg-[#1a2744] hover:bg-[#1a2744]/90">
+                      <Link to="/allocation">
+                        Align portfolio
+                        <ArrowRight className="w-4 h-4 ml-2" />
+                      </Link>
+                    </Button>
+                    {gapReport!.actions.find((a) => a.mfSearchPath)?.mfSearchPath && (
+                      <Button variant="outline" asChild>
+                        <Link to={gapReport!.actions.find((a) => a.mfSearchPath)!.mfSearchPath!}>
+                          Find funds
+                        </Link>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
+
+        {showTaxNudge && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.14 }}>
             <Card className="border-red-200/60 bg-gradient-to-r from-red-50/80 via-transparent to-[#d4a843]/8 overflow-hidden">
               <CardContent className="p-6">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-4">
@@ -665,7 +726,7 @@ export default function Dashboard() {
                 }]),
             { title: "Tax Planning", description: "Old vs new regime comparison", icon: Calculator, path: "/tax-planning", color: "from-red-500/10 to-red-500/5", iconColor: "text-red-500", tooltip: "Compare tax under old vs new regime and find deductions to maximize savings" },
             { title: "Retirement", description: "Corpus and SIP needed to retire", icon: Shield, path: "/retirement", color: "from-emerald-600/10 to-emerald-600/5", iconColor: "text-emerald-600", tooltip: "Model post-retirement expenses with healthcare inflation and corpus planning" },
-            { title: "Allocation", description: "Recommended mix by goal", icon: PieChart, path: "/allocation", color: "from-[#d4a843]/10 to-[#d4a843]/5", iconColor: "text-[#d4a843]", tooltip: "Get personalized equity, debt, gold, and real estate allocation for each goal" },
+            { title: "Allocation", description: hasHoldings ? "Target mix vs actual holdings" : "Recommended mix by goal", icon: PieChart, path: "/allocation", color: "from-[#d4a843]/10 to-[#d4a843]/5", iconColor: "text-[#d4a843]", tooltip: "Compare goal-based targets to your holdings and close actionable gaps with MF search" },
           ].map((action, i) => {
             const Icon = action.icon;
             return (

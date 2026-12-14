@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PortfolioJourney } from "@/components/PortfolioJourney";
+import { PortfolioGapsCard } from "@/components/PortfolioGapsCard";
 import { motion } from "framer-motion";
 import {
   Landmark,
@@ -35,6 +36,7 @@ import {
   CheckCircle2,
   Upload,
   ArrowRight,
+  PieChart,
 } from "lucide-react";
 import {
   AreaChart,
@@ -101,6 +103,7 @@ export default function AssetPage() {
   const { data: holdings } = trpc.asset.listHoldings.useQuery();
   const { data: projections } = trpc.asset.projectByAssetClass.useQuery();
   const { data: frontier } = trpc.asset.getEfficientFrontier.useQuery();
+  const { data: gapReport } = trpc.allocation.compareToHoldings.useQuery();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [refreshAllStatus, setRefreshAllStatus] = useState<null | { updated: number; errors: string[] }>(null);
   const [refreshPriceStatus, setRefreshPriceStatus] = useState<null | { updated: number; errors: string[] }>(null);
@@ -120,11 +123,16 @@ export default function AssetPage() {
     ticker: "",
   });
 
+  const invalidateHoldingsViews = () => {
+    utils.asset.listHoldings.invalidate();
+    utils.asset.projectByAssetClass.invalidate();
+    utils.asset.getEfficientFrontier.invalidate();
+    utils.allocation.compareToHoldings.invalidate();
+  };
+
   const createHolding = trpc.asset.createHolding.useMutation({
     onSuccess: () => {
-      utils.asset.listHoldings.invalidate();
-      utils.asset.projectByAssetClass.invalidate();
-      utils.asset.getEfficientFrontier.invalidate();
+      invalidateHoldingsViews();
       setDialogOpen(false);
       setSchemeSearch("");
       setSchemeSearchTerm("");
@@ -136,22 +144,19 @@ export default function AssetPage() {
 
   const deleteHolding = trpc.asset.deleteHolding.useMutation({
     onSuccess: () => {
-      utils.asset.listHoldings.invalidate();
-      utils.asset.projectByAssetClass.invalidate();
+      invalidateHoldingsViews();
     },
   });
 
   const refreshNAV = trpc.asset.refreshNAV.useMutation({
     onSuccess: () => {
-      utils.asset.listHoldings.invalidate();
-      utils.asset.projectByAssetClass.invalidate();
+      invalidateHoldingsViews();
     },
   });
 
   const refreshAllNAV = trpc.asset.refreshAllNAV.useMutation({
     onSuccess: (data) => {
-      utils.asset.listHoldings.invalidate();
-      utils.asset.projectByAssetClass.invalidate();
+      invalidateHoldingsViews();
       setRefreshAllStatus({ updated: data.updated, errors: data.errors });
       setTimeout(() => setRefreshAllStatus(null), 5000);
     },
@@ -159,15 +164,13 @@ export default function AssetPage() {
 
   const refreshPrice = trpc.asset.refreshPrice.useMutation({
     onSuccess: () => {
-      utils.asset.listHoldings.invalidate();
-      utils.asset.projectByAssetClass.invalidate();
+      invalidateHoldingsViews();
     },
   });
 
   const refreshPrices = trpc.asset.refreshPrices.useMutation({
     onSuccess: (data) => {
-      utils.asset.listHoldings.invalidate();
-      utils.asset.projectByAssetClass.invalidate();
+      invalidateHoldingsViews();
       setRefreshPriceStatus({ updated: data.updated, errors: data.errors });
       setTimeout(() => setRefreshPriceStatus(null), 5000);
     },
@@ -255,6 +258,14 @@ export default function AssetPage() {
                 Import
               </Link>
             </Button>
+            {hasHoldings && (
+              <Button variant="outline" size="sm" asChild className="gap-1.5">
+                <Link to="/allocation">
+                  <PieChart className="w-3.5 h-3.5" />
+                  Align
+                </Link>
+              </Button>
+            )}
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <DialogTrigger asChild>
               <Button className="bg-[#1a2744] hover:bg-[#1a2744]/90">
@@ -449,6 +460,16 @@ export default function AssetPage() {
         </motion.div>
 
         <PortfolioJourney active="holdings" hasHoldings={hasHoldings} />
+
+        {hasHoldings && gapReport && (
+          <PortfolioGapsCard
+            ready={gapReport.ready}
+            reason={gapReport.reason}
+            actions={gapReport.actions}
+            totalAbsDiffPct={gapReport.comparison?.totalAbsDiffPct}
+            variant="compact"
+          />
+        )}
 
         {/* Summary Stats */}
         <div className="grid sm:grid-cols-3 gap-4">

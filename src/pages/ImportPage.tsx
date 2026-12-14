@@ -332,8 +332,8 @@ export default function ImportPage() {
               <h2 className="text-xl font-bold text-[#0f1a2e]">Import complete</h2>
               <p className="text-muted-foreground max-w-md mx-auto">
                 {importedCount > 0
-                  ? `${importedCount} holding${importedCount === 1 ? "" : "s"} added to your portfolio. Next: review values, SIPs, and projections in Holdings.`
-                  : "Your portfolio has been updated. Next: review everything in Holdings."}
+                  ? `${importedCount} holding${importedCount === 1 ? "" : "s"} added. Next: review Holdings, then Align target vs actuals.`
+                  : "Your portfolio has been updated. Next: review Holdings, then Align gaps."}
               </p>
               <div className="flex flex-wrap justify-center gap-3 mt-2">
                 <Button variant="outline" onClick={resetImport}>
@@ -345,6 +345,9 @@ export default function ImportPage() {
                 >
                   View Holdings
                   <ArrowRight className="w-4 h-4 ml-1.5" />
+                </Button>
+                <Button variant="outline" onClick={() => navigate("/allocation")}>
+                  Align allocation
                 </Button>
               </div>
             </CardContent>
