@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,18 +21,20 @@ import {
   TooltipContent,
 } from "@/components/ui/tooltip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PortfolioJourney } from "@/components/PortfolioJourney";
 import { motion } from "framer-motion";
 import {
   Landmark,
   Plus,
   Trash2,
   TrendingUp,
-  AlertCircle,
   BarChart3,
   Target,
   RefreshCw,
   Search,
   CheckCircle2,
+  Upload,
+  ArrowRight,
 } from "lucide-react";
 import {
   AreaChart,
@@ -199,20 +202,24 @@ export default function AssetPage() {
   });
   const chartData = Object.values(chartDataMap).sort((a: any, b: any) => a.year - b.year);
 
+  const hasHoldings = (holdings?.length ?? 0) > 0;
+
   return (
     <TooltipProvider delayDuration={300}>
       <div className="max-w-6xl mx-auto space-y-6">
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-between">
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-[#1a2744] flex items-center justify-center">
               <Landmark className="w-4 h-4 text-[#d4a843]" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold text-[#0f1a2e]">Asset Classes</h1>
-              <p className="text-muted-foreground text-sm">Track holdings, project growth, and optimize with CAPM</p>
+              <h1 className="text-2xl font-bold text-[#0f1a2e]">Holdings</h1>
+              <p className="text-muted-foreground text-sm">
+                Review imported investments, project growth, and optimize with CAPM
+              </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {(refreshAllStatus || refreshPriceStatus) && (
               <span className="text-xs text-emerald-600 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -223,23 +230,31 @@ export default function AssetPage() {
                 {refreshErrorCount > 0 && ` · ${refreshErrorCount} failed`}
               </span>
             )}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleRefreshAll}
-                  disabled={refreshingAll}
-                  className="gap-1.5"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingAll ? "animate-spin" : ""}`} />
-                  {refreshingAll ? "Refreshing..." : "Refresh Valuations"}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" className="text-xs max-w-xs">
-                Updates every linked holding: latest NAV from AMFI for mutual funds, live market price for stocks & ETFs (foreign prices converted to INR)
-              </TooltipContent>
-            </Tooltip>
+            {hasHoldings && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRefreshAll}
+                    disabled={refreshingAll}
+                    className="gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingAll ? "animate-spin" : ""}`} />
+                    {refreshingAll ? "Refreshing..." : "Refresh Valuations"}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="text-xs max-w-xs">
+                  Updates every linked holding: latest NAV from AMFI for mutual funds, live market price for stocks & ETFs (foreign prices converted to INR)
+                </TooltipContent>
+              </Tooltip>
+            )}
+            <Button variant="outline" size="sm" asChild className="gap-1.5">
+              <Link to="/import">
+                <Upload className="w-3.5 h-3.5" />
+                Import
+              </Link>
+            </Button>
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <DialogTrigger asChild>
               <Button className="bg-[#1a2744] hover:bg-[#1a2744]/90">
@@ -433,6 +448,8 @@ export default function AssetPage() {
           </div>
         </motion.div>
 
+        <PortfolioJourney active="holdings" hasHoldings={hasHoldings} />
+
         {/* Summary Stats */}
         <div className="grid sm:grid-cols-3 gap-4">
           <Card><CardContent className="p-4">
@@ -461,10 +478,31 @@ export default function AssetPage() {
 
           <TabsContent value="holdings" className="space-y-4 mt-4">
             {!holdings || holdings.length === 0 ? (
-              <Card className="border-dashed border-2"><CardContent className="p-8 text-center">
-                <AlertCircle className="w-8 h-8 text-[#d4a843] mx-auto mb-2" />
-                <p className="text-muted-foreground">Add your investment holdings to track and project their growth</p>
-              </CardContent></Card>
+              <Card className="border-dashed border-2 border-[#d4a843]/30">
+                <CardContent className="p-8 text-center space-y-4">
+                  <div className="w-12 h-12 rounded-xl bg-[#d4a843]/10 flex items-center justify-center mx-auto">
+                    <Upload className="w-6 h-6 text-[#d4a843]" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-[#0f1a2e]">Put your money in</h3>
+                    <p className="text-muted-foreground text-sm mt-1 max-w-md mx-auto">
+                      Import a CAS or broker CSV to fill Holdings in one step — or add a single instrument manually.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <Button asChild className="bg-[#1a2744] hover:bg-[#1a2744]/90">
+                      <Link to="/import">
+                        Import portfolio
+                        <ArrowRight className="w-4 h-4 ml-1.5" />
+                      </Link>
+                    </Button>
+                    <Button variant="outline" onClick={() => setDialogOpen(true)}>
+                      <Plus className="w-4 h-4 mr-1" />
+                      Add manually
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             ) : (
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {holdings.map((h) => (

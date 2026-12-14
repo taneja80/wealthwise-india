@@ -54,6 +54,7 @@ import {
   Trash2,
   CheckCircle2,
   Circle,
+  Upload,
 } from "lucide-react";
 import { formatCurrency, formatCompact, formatPercent } from "@/lib/format";
 import { setupSteps } from "@/lib/nav";
@@ -180,11 +181,14 @@ export default function Dashboard() {
 
   const totalGoals = goals?.length ?? 0;
   const totalTarget = goals?.reduce((sum, g) => sum + Number(g.targetAmount), 0) ?? 0;
+  const holdingsCount = holdings?.length ?? 0;
+  const hasHoldings = holdingsCount > 0;
   const monthlyIncome = Number(financialProfile?.monthlyIncome ?? 0);
   const monthlyExpenses = Number(financialProfile?.monthlyExpenses ?? 0);
   const netWorth = Number(financialProfile?.totalAssets ?? 0) - Number(financialProfile?.totalLiabilities ?? 0);
   const savingsRate = monthlyIncome > 0 ? ((monthlyIncome - monthlyExpenses) / monthlyIncome) * 100 : 0;
   const hasProfile = !!userProfile && !!financialProfile;
+  const showPortfolioNudge = hasProfile && totalGoals > 0 && !hasHoldings;
 
   // Financial health score (0-100)
   const healthScore = (() => {
@@ -355,6 +359,39 @@ export default function Dashboard() {
             </motion.div>
           );
         })()}
+
+        {showPortfolioNudge && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }}>
+            <Card className="border-[#1a2744]/15 bg-gradient-to-r from-[#1a2744]/5 via-transparent to-[#d4a843]/8 overflow-hidden">
+              <CardContent className="p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-[#1a2744]/10 flex items-center justify-center shrink-0">
+                      <Upload className="w-5 h-5 text-[#1a2744]" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-[#0f1a2e]">Put your portfolio in</h3>
+                      <p className="text-sm text-muted-foreground">
+                        Goals are set — import CAS/CSV holdings, then review them in one Holdings view.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <Button asChild className="bg-[#1a2744] hover:bg-[#1a2744]/90">
+                      <Link to="/import">
+                        Import portfolio
+                        <ArrowRight className="w-4 h-4 ml-2" />
+                      </Link>
+                    </Button>
+                    <Button variant="outline" asChild>
+                      <Link to="/assets">Open Holdings</Link>
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
 
         {/* Stats Cards */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -570,7 +607,25 @@ export default function Dashboard() {
           {[
             { title: "Goals", description: totalGoals > 0 ? `${totalGoals} goals · ${formatCompact(totalTarget)} target` : "Create retirement, home, or education goals", icon: Target, path: "/goals", color: "from-purple-500/10 to-purple-500/5", iconColor: "text-purple-600", tooltip: "Create, edit and track progress on all your financial goals" },
             { title: "Cash Flow", description: "30-year income and savings forecast", icon: TrendingUp, path: "/cash-flow", color: "from-emerald-500/10 to-emerald-500/5", iconColor: "text-emerald-600", tooltip: "See how your income, expenses, and net worth will evolve over decades" },
-            { title: "Holdings", description: "Track investments and import CAS", icon: Landmark, path: "/assets", color: "from-blue-500/10 to-blue-500/5", iconColor: "text-blue-500", tooltip: "Track holdings, project growth, and see CAPM-based optimal allocation" },
+            ...(hasHoldings
+              ? [{
+                  title: "Holdings",
+                  description: `${holdingsCount} instrument${holdingsCount === 1 ? "" : "s"} · refresh & project`,
+                  icon: Landmark,
+                  path: "/assets",
+                  color: "from-blue-500/10 to-blue-500/5",
+                  iconColor: "text-blue-500",
+                  tooltip: "Review imported holdings, project growth, and see CAPM-based optimal allocation",
+                }]
+              : [{
+                  title: "Import portfolio",
+                  description: "Paste CAS / CSV, then land in Holdings",
+                  icon: Upload,
+                  path: "/import",
+                  color: "from-blue-500/10 to-blue-500/5",
+                  iconColor: "text-blue-500",
+                  tooltip: "Bring investments in via CAS or broker CSV, then review them in Holdings",
+                }]),
             { title: "Tax Planning", description: "Old vs new regime comparison", icon: Calculator, path: "/tax-planning", color: "from-red-500/10 to-red-500/5", iconColor: "text-red-500", tooltip: "Compare tax under old vs new regime and find deductions to maximize savings" },
             { title: "Retirement", description: "Corpus and SIP needed to retire", icon: Shield, path: "/retirement", color: "from-emerald-600/10 to-emerald-600/5", iconColor: "text-emerald-600", tooltip: "Model post-retirement expenses with healthcare inflation and corpus planning" },
             { title: "Allocation", description: "Recommended mix by goal", icon: PieChart, path: "/allocation", color: "from-[#d4a843]/10 to-[#d4a843]/5", iconColor: "text-[#d4a843]", tooltip: "Get personalized equity, debt, gold, and real estate allocation for each goal" },

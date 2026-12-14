@@ -91,16 +91,16 @@ export const navGroups: NavGroup[] = [
     label: "Portfolio",
     items: [
       {
-        label: "Holdings",
-        path: "/assets",
-        icon: Landmark,
-        description: "Track investments and P&L",
-      },
-      {
         label: "Import",
         path: "/import",
         icon: Upload,
         description: "Paste CAS or broker statements",
+      },
+      {
+        label: "Holdings",
+        path: "/assets",
+        icon: Landmark,
+        description: "Review imported investments",
       },
       {
         label: "MF Search",
@@ -206,3 +206,21 @@ export const setupSteps = [
     path: "/goals",
   },
 ] as const;
+
+/** Import → Holdings — the “put my money in” portfolio journey */
+export const portfolioSteps = [
+  {
+    id: "import",
+    label: "Import",
+    description: "Paste CAS / CSV holdings",
+    path: "/import",
+  },
+  {
+    id: "holdings",
+    label: "Holdings",
+    description: "Review values, SIPs & P&L",
+    path: "/assets",
+  },
+] as const;
+
+export type PortfolioStepId = (typeof portfolioSteps)[number]["id"];
