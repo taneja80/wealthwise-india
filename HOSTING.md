@@ -42,9 +42,13 @@ On Vercel, AI Gateway is preferred when no Gemini key is set (uses `VERCEL_OIDC_
 |----------|----------|--------|
 | `DATABASE_URL` | yes | Supabase pooler URI |
 | `JWT_SECRET` | yes | Long random string |
-| `APP_URL` | recommended | Public site origin for password-reset links (else `https://$VERCEL_URL`) |
+| `APP_URL` | recommended | Public site origin for password-reset / OAuth redirects (else `https://$VERCEL_URL`) |
 | `RESEND_API_KEY` | yes for password reset email | [Resend](https://resend.com/api-keys) |
 | `RESEND_FROM_EMAIL` | no | default `WealthWise India <onboarding@resend.dev>` |
+| `VITE_SUPABASE_URL` | yes for Google sign-in | Supabase project URL (`https://<ref>.supabase.co`) |
+| `VITE_SUPABASE_ANON_KEY` | yes for Google sign-in | Supabase anon / publishable key (browser-safe) |
+| `SUPABASE_URL` | recommended for Google | Same as `VITE_SUPABASE_URL` (server falls back to Vite name) |
+| `SUPABASE_ANON_KEY` | recommended for Google | Same as `VITE_SUPABASE_ANON_KEY` (server falls back to Vite name) |
 | `GEMINI_API_KEY` | recommended* | Google AI Studio |
 | `GEMINI_MODEL` | no | default `gemini-3.8-flash` |
 | `AI_GATEWAY_API_KEY` | no | if using Gateway locally / without OIDC |
@@ -52,7 +56,7 @@ On Vercel, AI Gateway is preferred when no Gemini key is set (uses `VERCEL_OIDC_
 
 \*Or rely on AI Gateway OIDC when deployed on Vercel.
 
-**Auth today:** email/password + session cookies + Resend reset. OAuth is deferred — see [`docs/oauth-plan.md`](./docs/oauth-plan.md).
+**Auth:** email/password + session cookies + Resend reset, plus **Google via Supabase Auth** (bridged to the same `local_sid` cookie). Enable the Google provider, redirect URLs, and env vars per [`docs/oauth-plan.md`](./docs/oauth-plan.md). Redeploy after setting `VITE_*` so the client bundle includes them.
 
 **Do not commit secrets.** Set values in the Vercel dashboard (or `vercel env add`). This repo never invents or stores Production/Preview secret values.
 
@@ -65,6 +69,7 @@ PR Deploy Previews need the same runtime vars as Production or auth/DB/AI will f
    - `JWT_SECRET` for **Preview**
    - `GEMINI_API_KEY` for **Preview** (or ensure AI Gateway OIDC works on Preview)
    - `RESEND_API_KEY` if you want forgot-password emails from Preview URLs
+   - `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` (and preferably `SUPABASE_*`) if you want Google sign-in on Preview — also add that Preview origin’s `/auth/callback` to Supabase redirect allow list
 2. After schema migrations land on `main`, run `npm run db:migrate` against the **Preview** `DATABASE_URL` as well if Preview uses a separate database.
 3. Migrations are **not** run during `vercel-build` or serverless cold start — apply them deliberately (local machine or a one-off job) with the target `DATABASE_URL`.
 
@@ -92,6 +97,8 @@ JWT_SECRET=dev-secret
 GEMINI_API_KEY=...        # required for Advisor chat locally
 APP_URL=http://localhost:3000
 RESEND_API_KEY=...        # optional locally; reset links print to the server console without it
+VITE_SUPABASE_URL=...     # optional; Google OAuth (see docs/oauth-plan.md)
+VITE_SUPABASE_ANON_KEY=...
 ```
 
 ### Demo seed

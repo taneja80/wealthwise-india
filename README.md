@@ -2,7 +2,7 @@
 
 Personal finance planning app for India: goals, cash flow, tax, retirement, holdings import, and a Gemini-powered advisor.
 
-**Stack:** Vite + React + tRPC/Hono + Postgres (Supabase) · hosted on **Vercel** · AI via **Gemini 3.8 Flash** / Vercel AI Gateway · **email/password auth** (OAuth planned in [`docs/oauth-plan.md`](./docs/oauth-plan.md)).
+**Stack:** Vite + React + tRPC/Hono + Postgres (Supabase) · hosted on **Vercel** · AI via **Gemini 3.8 Flash** / Vercel AI Gateway · **email/password + Google (Supabase Auth)** — setup in [`docs/oauth-plan.md`](./docs/oauth-plan.md).
 
 ## Quick start
 
@@ -12,7 +12,7 @@ npm run dev          # embedded Postgres + migrations + app on :3000
 npm run db:seed      # optional demo login: demo@wealthwise.local / DemoPass1!
 ```
 
-Copy `.env.example` → `.env` for secrets. `GEMINI_API_KEY` is needed for Advisor chat locally.
+Copy `.env.example` → `.env` for secrets. `GEMINI_API_KEY` is needed for Advisor chat locally. Google sign-in needs Supabase Auth + `VITE_SUPABASE_*` (see [`docs/oauth-plan.md`](./docs/oauth-plan.md)).
 
 ## Scripts
 

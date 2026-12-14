@@ -20,6 +20,14 @@ function resolveAppUrl(): string {
   return "http://localhost:3000";
 }
 
+function resolveSupabaseUrl(): string {
+  return optional("SUPABASE_URL") || optional("VITE_SUPABASE_URL");
+}
+
+function resolveSupabaseAnonKey(): string {
+  return optional("SUPABASE_ANON_KEY") || optional("VITE_SUPABASE_ANON_KEY");
+}
+
 export const env = {
   jwtSecret: required("JWT_SECRET"),
   isProduction: process.env.NODE_ENV === "production",
@@ -32,6 +40,11 @@ export const env = {
   // Transactional email (password reset) via Resend
   resendApiKey: optional("RESEND_API_KEY"),
   resendFrom: optional("RESEND_FROM_EMAIL") || "WealthWise India <onboarding@resend.dev>",
+
+  // Supabase Auth (Google OAuth). Optional — email/password still works without these.
+  // Prefer server names; fall back to Vite public names so one pair works in local `.env`.
+  supabaseUrl: resolveSupabaseUrl(),
+  supabaseAnonKey: resolveSupabaseAnonKey(),
 
   // Gemini (direct Google API)
   geminiApiKey: optional("GEMINI_API_KEY"),

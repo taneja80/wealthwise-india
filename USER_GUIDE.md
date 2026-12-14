@@ -23,8 +23,8 @@ A comprehensive personal finance and investment management app built for Indian 
 
 ## Getting Started
 
-1. **Sign Up / Log In** — Create an account with **email and password** (minimum 8 characters with upper, lower, digit, and special character). Social/OAuth sign-in is **not** available yet — see `docs/oauth-plan.md` for the planned path.
-2. **Forgot password?** — On the login page, request a **password-reset email** (Resend). Links expire; the app never confirms whether an email is registered.
+1. **Sign Up / Log In** — Create an account with **email and password** (minimum 8 characters with upper, lower, digit, and special character), or use **Continue with Google** when Supabase Auth is configured (see `docs/oauth-plan.md` / `HOSTING.md`). The same email links to one wallet whether you started with password or Google.
+2. **Forgot password?** — On the login page, request a **password-reset email** (Resend). Links expire; the app never confirms whether an email is registered. Google-only accounts can set a password via reset if needed.
 3. **Set Up Profile** — Age, profession, family status, then Financial Profile (income, expenses, assets, inflation scenario).
 4. **Create Goals** — Define what you're saving for with timelines and target amounts.
 5. **Import holdings (optional)** — Follow Import → Holdings → Allocation → MF Search for portfolio setup.
@@ -247,7 +247,7 @@ Standard deduction: ₹50,000 | Section 87A rebate: income ≤ ₹5L
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS, shadcn/ui, Framer Motion |
 | Backend | Hono (Node.js / Vercel serverless), tRPC (type-safe APIs), Zod validation |
 | Database | Supabase Postgres with Drizzle ORM |
-| Auth | Local email/password + HTTP-only session cookies; email password reset via Resend (`APP_URL` + `RESEND_API_KEY`). No OAuth yet (`docs/oauth-plan.md`) |
+| Auth | Local email/password + HTTP-only session cookies; Google via Supabase Auth (bridged to the same cookie); email password reset via Resend (`APP_URL` + `RESEND_API_KEY`). Setup: `docs/oauth-plan.md` |
 | AI | Gemini 3.8 Flash (direct API or Vercel AI Gateway) |
 | Deployment | Vercel (see `vercel.json` / `HOSTING.md`) |
 
