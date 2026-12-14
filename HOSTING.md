@@ -33,6 +33,9 @@ On Vercel, AI Gateway is preferred when no Gemini key is set (uses `VERCEL_OIDC_
 |----------|----------|--------|
 | `DATABASE_URL` | yes | Supabase pooler URI |
 | `JWT_SECRET` | yes | Long random string |
+| `APP_URL` | recommended | Public site origin for password-reset links (else `https://$VERCEL_URL`) |
+| `RESEND_API_KEY` | yes for password reset email | [Resend](https://resend.com/api-keys) |
+| `RESEND_FROM_EMAIL` | no | default `WealthWise India <onboarding@resend.dev>` |
 | `GEMINI_API_KEY` | recommended* | Google AI Studio |
 | `GEMINI_MODEL` | no | default `gemini-3.8-flash` |
 | `AI_GATEWAY_API_KEY` | no | if using Gateway locally / without OIDC |
@@ -55,7 +58,11 @@ Optional `.env`:
 DATABASE_URL=...          # omit to use embedded Postgres
 JWT_SECRET=dev-secret
 GEMINI_API_KEY=...        # required for Advisor chat locally
+APP_URL=http://localhost:3000
+RESEND_API_KEY=...        # optional locally; reset links print to the server console without it
 ```
+
+Apply the latest Drizzle migrations (includes `password_reset_tokens`) before relying on forgot-password in a shared database.
 
 ## Legacy — Render
 

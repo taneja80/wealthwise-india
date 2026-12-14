@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { createRouter, publicQuery } from "./middleware";
 import { ensureDbReady } from "./queries/connection";
-import { localUsers } from "@db/schema";
-import { eq } from "drizzle-orm";
+import { localUsers, passwordResetTokens } from "@db/schema";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import * as cookie from "cookie";
@@ -11,6 +11,16 @@ import { getSessionCookieOptions } from "./lib/cookies";
 import { LocalSession } from "@contracts/constants";
 import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
 import { strongPassword } from "./lib/validation";
+import { sendPasswordResetEmail } from "./lib/email";
+import {
+  AUTH_MESSAGES,
+  DUMMY_PASSWORD_HASH,
+  RESET_TOKEN_TTL_MS,
+  buildResetUrl,
+  generateResetToken,
+  hashResetToken,
+  isResetExpired,
+} from "./lib/password-reset";
 
 const getJwtSecret = () => new TextEncoder().encode(env.jwtSecret);
 
@@ -59,6 +69,34 @@ export function clearLocalAuthCookie(resHeaders: Headers, reqHeaders: Headers) {
   );
 }
 
+async function issuePasswordResetForUser(userId: number, email: string) {
+  const rawToken = generateResetToken();
+  const tokenHash = hashResetToken(rawToken);
+  const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+
+  const db = await ensureDbReady();
+  // Invalidate outstanding unused tokens for this user before issuing a new one.
+  await db
+    .update(passwordResetTokens)
+    .set({ usedAt: new Date() })
+    .where(and(eq(passwordResetTokens.userId, userId), isNull(passwordResetTokens.usedAt)));
+
+  await db.insert(passwordResetTokens).values({
+    userId,
+    tokenHash,
+    expiresAt,
+  });
+
+  const resetUrl = buildResetUrl(env.appUrl, rawToken);
+  await sendPasswordResetEmail(email, resetUrl);
+}
+
+/** Burn comparable CPU when the email is unknown so reset requests don't leak existence via timing. */
+async function burnResetWork() {
+  hashResetToken(generateResetToken());
+  await bcrypt.hash(generateResetToken(), 10);
+}
+
 export const localAuthRouter = createRouter({
   register: publicQuery
     .input(
@@ -66,9 +104,7 @@ export const localAuthRouter = createRouter({
         email: z.string().email().max(320),
         password: strongPassword,
         name: z.string().min(1).max(255).optional(),
-        securityQuestion: z.string().min(5).max(500),
-        securityAnswer: z.string().min(1).max(255),
-      })
+      }),
     )
     .mutation(async ({ input, ctx }) => {
       enforceRateLimit(ctx, "auth", RateLimits.auth);
@@ -78,24 +114,26 @@ export const localAuthRouter = createRouter({
         where: eq(localUsers.email, input.email),
       });
       if (existing) {
-        return { success: false, error: "An account with this email already exists" };
+        // Match the successful-path cost (password hash) without revealing that the email exists.
+        await bcrypt.hash(input.password, 12);
+        return { success: false as const, error: AUTH_MESSAGES.registerFailed };
       }
       const passwordHash = await bcrypt.hash(input.password, 12);
-      const securityAnswerHash = await bcrypt.hash(input.securityAnswer.toLowerCase().trim(), 10);
       const [inserted] = await db
         .insert(localUsers)
         .values({
           email: input.email,
           passwordHash,
           name: input.name || input.email.split("@")[0],
-          securityQuestion: input.securityQuestion,
-          securityAnswerHash,
         })
         .returning({ id: localUsers.id });
       const userId = inserted.id;
       const token = await createToken(userId, input.email, "user");
       setLocalAuthCookie(ctx.resHeaders, ctx.req.headers, token);
-      return { success: true, user: { id: userId, email: input.email, name: input.name || input.email.split("@")[0] } };
+      return {
+        success: true as const,
+        user: { id: userId, email: input.email, name: input.name || input.email.split("@")[0] },
+      };
     }),
 
   login: publicQuery
@@ -103,7 +141,7 @@ export const localAuthRouter = createRouter({
       z.object({
         email: z.string().email(),
         password: z.string(),
-      })
+      }),
     )
     .mutation(async ({ input, ctx }) => {
       enforceRateLimit(ctx, "auth", RateLimits.auth);
@@ -112,18 +150,16 @@ export const localAuthRouter = createRouter({
       const user = await db.query.localUsers.findFirst({
         where: eq(localUsers.email, input.email),
       });
-      if (!user) {
-        return { success: false, error: "Invalid email or password" };
-      }
-      const valid = await bcrypt.compare(input.password, user.passwordHash);
-      if (!valid) {
-        return { success: false, error: "Invalid email or password" };
+      const hash = user?.passwordHash ?? DUMMY_PASSWORD_HASH;
+      const valid = await bcrypt.compare(input.password, hash);
+      if (!user || !valid) {
+        return { success: false as const, error: AUTH_MESSAGES.loginFailed };
       }
       await db.update(localUsers).set({ lastSignInAt: new Date() }).where(eq(localUsers.id, user.id));
       const token = await createToken(user.id, user.email, user.role);
       setLocalAuthCookie(ctx.resHeaders, ctx.req.headers, token);
       return {
-        success: true,
+        success: true as const,
         user: { id: user.id, email: user.email, name: user.name },
       };
     }),
@@ -152,48 +188,69 @@ export const localAuthRouter = createRouter({
 
   logout: publicQuery.mutation(async ({ ctx }) => {
     clearLocalAuthCookie(ctx.resHeaders, ctx.req.headers);
-    return { success: true };
+    return { success: true as const };
   }),
 
-  /** Get the security question for an email (for forgot password flow) */
-  getSecurityQuestion: publicQuery
-    .input(z.object({ email: z.string().email() }))
+  /**
+   * Start password recovery. Always returns the same success payload so callers
+   * cannot tell whether the email is registered.
+   */
+  requestPasswordReset: publicQuery
+    .input(z.object({ email: z.string().email().max(320) }))
     .mutation(async ({ input, ctx }) => {
-      enforceRateLimit(ctx, "auth", RateLimits.auth);
+      enforceRateLimit(ctx, "password-reset", RateLimits.passwordReset);
+
       const db = await ensureDbReady();
       const user = await db.query.localUsers.findFirst({
         where: eq(localUsers.email, input.email),
       });
-      if (!user || !user.securityQuestion) {
-        return { success: false, error: "Account verification failed" };
+      if (user) {
+        await issuePasswordResetForUser(user.id, user.email);
+      } else {
+        await burnResetWork();
       }
-      return { success: true, securityQuestion: user.securityQuestion };
+      return { success: true as const, message: AUTH_MESSAGES.resetRequested };
     }),
 
-  /** Verify security answer and reset password */
-  resetPassword: publicQuery
+  /** Complete password recovery with a one-time token from the email link. */
+  confirmPasswordReset: publicQuery
     .input(
       z.object({
-        email: z.string().email(),
-        securityAnswer: z.string().min(1),
+        token: z.string().min(20).max(200),
         newPassword: strongPassword,
-      })
+      }),
     )
     .mutation(async ({ input, ctx }) => {
-      enforceRateLimit(ctx, "auth", RateLimits.auth);
+      enforceRateLimit(ctx, "password-reset-confirm", RateLimits.passwordReset);
+
+      const tokenHash = hashResetToken(input.token);
       const db = await ensureDbReady();
-      const user = await db.query.localUsers.findFirst({
-        where: eq(localUsers.email, input.email),
+      const row = await db.query.passwordResetTokens.findFirst({
+        where: and(
+          eq(passwordResetTokens.tokenHash, tokenHash),
+          isNull(passwordResetTokens.usedAt),
+          gt(passwordResetTokens.expiresAt, new Date()),
+        ),
       });
-      if (!user || !user.securityAnswerHash) {
-        return { success: false, error: "Invalid email or security question not set" };
+
+      if (!row || isResetExpired(row.expiresAt)) {
+        return { success: false as const, error: AUTH_MESSAGES.resetInvalid };
       }
-      const valid = await bcrypt.compare(input.securityAnswer.toLowerCase().trim(), user.securityAnswerHash);
-      if (!valid) {
-        return { success: false, error: "Incorrect security answer" };
-      }
+
       const newHash = await bcrypt.hash(input.newPassword, 12);
-      await db.update(localUsers).set({ passwordHash: newHash }).where(eq(localUsers.id, user.id));
-      return { success: true };
+      await db.update(localUsers).set({ passwordHash: newHash }).where(eq(localUsers.id, row.userId));
+      await db
+        .update(passwordResetTokens)
+        .set({ usedAt: new Date() })
+        .where(eq(passwordResetTokens.id, row.id));
+      // Invalidate any other outstanding tokens for this user.
+      await db
+        .update(passwordResetTokens)
+        .set({ usedAt: new Date() })
+        .where(and(eq(passwordResetTokens.userId, row.userId), isNull(passwordResetTokens.usedAt)));
+
+      // Force re-login with the new password.
+      clearLocalAuthCookie(ctx.resHeaders, ctx.req.headers);
+      return { success: true as const, message: AUTH_MESSAGES.resetSuccess };
     }),
 });
