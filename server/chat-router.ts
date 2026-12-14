@@ -87,6 +87,12 @@ export const chatRouter = createRouter({
       };
     }),
 
+  clear: authedQuery.mutation(async ({ ctx }) => {
+    const db = getDb();
+    await db.delete(chatMessages).where(eq(chatMessages.userId, ctx.user.id));
+    return { success: true as const };
+  }),
+
   send: authedQuery
     .input(z.object({ message: z.string().min(1).max(2000) }))
     .mutation(async ({ ctx, input }) => {
