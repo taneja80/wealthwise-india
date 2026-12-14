@@ -1,41 +1,67 @@
-# OAuth sign-in — deferred plan
+# OAuth sign-in — Supabase Auth + Google
 
-**Status:** Not implemented. WealthWise India ships **email/password only** (local JWT session cookies + Resend password reset). This document is the intentional stub so `USER_GUIDE` / product copy do not promise OAuth until a provider decision lands.
+**Status:** Implemented (this branch / PR). WealthWise India keeps **email/password** (local JWT session cookies + Resend password reset) and adds **Continue with Google** via **Supabase Auth**. After Google consent, the app still issues the same `local_sid` HTTP-only cookie the rest of tRPC expects.
 
-## Why it is blocked today
+## Architecture
 
-1. **Product choice required** — Google vs GitHub vs Apple vs Supabase Auth social providers changes UX, ToS, and ops.
-2. **Auth model mismatch** — App identity lives in `local_users` + custom signed cookies (`server/local-auth-router.ts`). The legacy `users` table is OAuth-shaped but unused. There is no Supabase Auth client, no OAuth callback routes, and no account-linking flow.
-3. **No fake UI** — Login must not show “Continue with Google” (or similar) until a real provider callback exists.
+1. Login calls Supabase JS `signInWithOAuth({ provider: "google" })` with `redirectTo = {origin}/auth/callback`.
+2. `/auth/callback` exchanges the PKCE `code` for a Supabase session, then calls `localAuth.completeOAuth` with the access token.
+3. The API verifies the token with `supabase.auth.getUser(accessToken)`, **upserts/links** `local_users` (by `supabaseUserId` or same email), and sets `local_sid`.
+4. Account linking: the same email → one wallet (password accounts gain a `supabaseUserId` on first Google sign-in). OAuth-only rows have `passwordHash = null`.
 
-## Recommended path (when approved)
+## Dashboard setup (required — secrets you create)
 
-Prefer **Supabase Auth** social login (Google first) while keeping the existing app cookie session *or* migrating sessions to Supabase:
+### A. Google Cloud Console
 
-| Step | Work |
-|------|------|
-| 1 | Enable Google (and optional GitHub) in Supabase Auth; set redirect URLs for prod + Preview |
-| 2 | Add `/auth/callback` (or Supabase client exchange) that upserts/links `local_users` (or migrates to `auth.users` IDs) |
-| 3 | Issue the same session cookie shape the rest of tRPC expects, **or** teach middleware to accept Supabase JWTs |
-| 4 | Account linking: same email → one wallet; conflict UI if password + OAuth collide |
-| 5 | Update Login UI with real provider buttons; extend `USER_GUIDE` / `HOSTING.md` env vars |
+1. Create (or reuse) an OAuth 2.0 Client ID of type **Web application**.
+2. Authorized redirect URI must be the **Supabase** callback, not the app URL:
 
-### Alternative (custom OAuth)
+   `https://<PROJECT_REF>.supabase.co/auth/v1/callback`
 
-Implement Google OIDC against `local_users` without Supabase Auth. Higher maintenance (token refresh, key rotation, Preview URL allowlists) for little gain while already on Supabase Postgres.
+   Example for this project: `https://qnbzkxrmafjemuvzaajk.supabase.co/auth/v1/callback`
+3. Copy the Client ID and Client Secret.
 
-## Env / ops (future)
+### B. Supabase Auth
 
-- Supabase: Auth providers + Site URL / redirect allow list
-- Optional: `GOOGLE_CLIENT_ID` / secret only if bypassing Supabase Auth
-- Preview deploys need matching redirect URIs
+1. Open [Supabase Dashboard](https://supabase.com/dashboard) → project **wealthwise-india** → **Authentication** → **Providers** → **Google**.
+2. Enable Google; paste Client ID + Secret; save.
+3. **Authentication** → **URL Configuration**:
+   - **Site URL:** production origin (e.g. `https://wealthwise-india.vercel.app`)
+   - **Redirect URLs** allow list (add all that apply):
+     - `http://localhost:3000/auth/callback`
+     - `https://wealthwise-india.vercel.app/auth/callback`
+     - Preview origins you use, e.g. `https://wealthwise-india-*.vercel.app/auth/callback` (or each concrete Preview URL if wildcards are not accepted)
 
-## Explicit non-goals (this PR)
+### C. Database migration
 
-- No OAuth buttons on Login
-- No partial Google SDK wiring
-- No changes to password-reset email flow
+After deploy (or locally against the target DB):
 
----
+```bash
+DATABASE_URL='postgresql://…:6543/postgres?pgbouncer=true' npm run db:migrate
+```
 
-*Decision needed to proceed: provider choice (recommend Supabase Auth + Google).*
+Migration `0004_supabase_oauth_link` makes `passwordHash` nullable and adds unique `supabaseUserId`.
+
+### D. Vercel / local env
+
+Set for **Production and Preview** (and local `.env` as needed):
+
+| Variable | Where | Notes |
+|----------|--------|--------|
+| `VITE_SUPABASE_URL` | Vercel + local (build-time) | `https://<ref>.supabase.co` — required for the Google button |
+| `VITE_SUPABASE_ANON_KEY` | Vercel + local (build-time) | anon / publishable key |
+| `SUPABASE_URL` | Vercel + local (runtime) | Same URL; server falls back to `VITE_SUPABASE_URL` if unset |
+| `SUPABASE_ANON_KEY` | Vercel + local (runtime) | Same anon key; server falls back to `VITE_SUPABASE_ANON_KEY` |
+
+Redeploy after changing `VITE_*` so the client bundle picks them up. Without these, Login hides the Google button and email/password still works.
+
+## Explicit non-goals
+
+- No GitHub / Apple providers yet (same code path can extend later)
+- No migration of sessions to Supabase JWTs for tRPC (cookie bridge only)
+- Password-reset email flow unchanged
+
+## Verify
+
+- `npm run check` / `lint` / `test` / `build`
+- Manual: with env + Google provider enabled, Login shows **Continue with Google** → consent → lands on `/dashboard` or `/profile-setup`

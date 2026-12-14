@@ -72,11 +72,14 @@ export const users = pgTable("users", {
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
-// ---- Local Users (email/password) ----
+// ---- Local Users (email/password + optional Supabase Auth / Google link) ----
 export const localUsers = pgTable("local_users", {
   id: serial("id").primaryKey(),
   email: varchar("email", { length: 320 }).notNull().unique(),
-  passwordHash: varchar("passwordHash", { length: 255 }).notNull(),
+  /** Null for OAuth-only accounts (Google via Supabase Auth). */
+  passwordHash: varchar("passwordHash", { length: 255 }),
+  /** Supabase Auth `user.id` (UUID). Links Google (and future providers) to this row. */
+  supabaseUserId: varchar("supabaseUserId", { length: 255 }).unique(),
   name: varchar("name", { length: 255 }),
   securityQuestion: varchar("securityQuestion", { length: 500 }),
   securityAnswerHash: varchar("securityAnswerHash", { length: 255 }),

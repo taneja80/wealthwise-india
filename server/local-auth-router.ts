@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createRouter, publicQuery } from "./middleware";
 import { ensureDbReady } from "./queries/connection";
 import { localUsers, passwordResetTokens } from "@db/schema";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import * as cookie from "cookie";
@@ -21,6 +21,8 @@ import {
   hashResetToken,
   isResetExpired,
 } from "./lib/password-reset";
+import { isSupabaseAuthConfigured, verifySupabaseAccessToken } from "./lib/supabase-auth";
+import { linkOrCreateLocalUserFromSupabase, OAUTH_MESSAGES } from "./lib/oauth-link";
 
 const getJwtSecret = () => new TextEncoder().encode(env.jwtSecret);
 
@@ -98,6 +100,11 @@ async function burnResetWork() {
 }
 
 export const localAuthRouter = createRouter({
+  /** Whether Google (Supabase Auth) sign-in is available on this deployment. */
+  oauthStatus: publicQuery.query(() => ({
+    google: isSupabaseAuthConfigured(),
+  })),
+
   register: publicQuery
     .input(
       z.object({
@@ -110,8 +117,9 @@ export const localAuthRouter = createRouter({
       enforceRateLimit(ctx, "auth", RateLimits.auth);
 
       const db = await ensureDbReady();
+      const normalizedEmail = input.email.trim().toLowerCase();
       const existing = await db.query.localUsers.findFirst({
-        where: eq(localUsers.email, input.email),
+        where: sql`lower(${localUsers.email}) = ${normalizedEmail}`,
       });
       if (existing) {
         // Match the successful-path cost (password hash) without revealing that the email exists.
@@ -122,17 +130,17 @@ export const localAuthRouter = createRouter({
       const [inserted] = await db
         .insert(localUsers)
         .values({
-          email: input.email,
+          email: normalizedEmail,
           passwordHash,
-          name: input.name || input.email.split("@")[0],
+          name: input.name || normalizedEmail.split("@")[0],
         })
         .returning({ id: localUsers.id });
       const userId = inserted.id;
-      const token = await createToken(userId, input.email, "user");
+      const token = await createToken(userId, normalizedEmail, "user");
       setLocalAuthCookie(ctx.resHeaders, ctx.req.headers, token);
       return {
         success: true as const,
-        user: { id: userId, email: input.email, name: input.name || input.email.split("@")[0] },
+        user: { id: userId, email: normalizedEmail, name: input.name || normalizedEmail.split("@")[0] },
       };
     }),
 
@@ -147,12 +155,14 @@ export const localAuthRouter = createRouter({
       enforceRateLimit(ctx, "auth", RateLimits.auth);
 
       const db = await ensureDbReady();
+      const normalizedEmail = input.email.trim().toLowerCase();
       const user = await db.query.localUsers.findFirst({
-        where: eq(localUsers.email, input.email),
+        where: sql`lower(${localUsers.email}) = ${normalizedEmail}`,
       });
+      // OAuth-only accounts have null passwordHash — still burn a compare against the dummy hash.
       const hash = user?.passwordHash ?? DUMMY_PASSWORD_HASH;
       const valid = await bcrypt.compare(input.password, hash);
-      if (!user || !valid) {
+      if (!user || !user.passwordHash || !valid) {
         return { success: false as const, error: AUTH_MESSAGES.loginFailed };
       }
       await db.update(localUsers).set({ lastSignInAt: new Date() }).where(eq(localUsers.id, user.id));
@@ -161,6 +171,48 @@ export const localAuthRouter = createRouter({
       return {
         success: true as const,
         user: { id: user.id, email: user.email, name: user.name },
+      };
+    }),
+
+  /**
+   * Finish Google (Supabase Auth) OAuth: verify access token, link/create local_users,
+   * issue the same HTTP-only session cookie email/password login uses.
+   */
+  completeOAuth: publicQuery
+    .input(
+      z.object({
+        accessToken: z.string().min(20).max(16_000),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      enforceRateLimit(ctx, "auth", RateLimits.auth);
+
+      if (!isSupabaseAuthConfigured()) {
+        return { success: false as const, error: OAUTH_MESSAGES.notConfigured };
+      }
+
+      const authUser = await verifySupabaseAccessToken(input.accessToken);
+      if (!authUser) {
+        return { success: false as const, error: OAUTH_MESSAGES.invalidToken };
+      }
+
+      const db = await ensureDbReady();
+      const linked = await linkOrCreateLocalUserFromSupabase(db, authUser);
+      if (!linked.ok) {
+        return { success: false as const, error: linked.error };
+      }
+
+      const token = await createToken(linked.user.id, linked.user.email, linked.user.role);
+      setLocalAuthCookie(ctx.resHeaders, ctx.req.headers, token);
+      return {
+        success: true as const,
+        isNewUser: linked.isNewUser,
+        needsProfileSetup: linked.needsProfileSetup,
+        user: {
+          id: linked.user.id,
+          email: linked.user.email,
+          name: linked.user.name,
+        },
       };
     }),
 
@@ -201,8 +253,9 @@ export const localAuthRouter = createRouter({
       enforceRateLimit(ctx, "password-reset", RateLimits.passwordReset);
 
       const db = await ensureDbReady();
+      const normalizedEmail = input.email.trim().toLowerCase();
       const user = await db.query.localUsers.findFirst({
-        where: eq(localUsers.email, input.email),
+        where: sql`lower(${localUsers.email}) = ${normalizedEmail}`,
       });
       if (user) {
         await issuePasswordResetForUser(user.id, user.email);

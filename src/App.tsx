@@ -5,6 +5,7 @@ import { useAuth } from "./hooks/useAuth";
 
 const Home = lazy(() => import("./pages/Home"));
 const Login = lazy(() => import("./pages/Login"));
+const AuthCallback = lazy(() => import("./pages/AuthCallback"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -60,6 +61,7 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 const router = createBrowserRouter([
   { path: "/", element: withSuspense(<Home />) },
   { path: "/login", element: withSuspense(<Login />) },
+  { path: "/auth/callback", element: withSuspense(<AuthCallback />) },
   { path: "/reset-password", element: withSuspense(<ResetPassword />) },
   {
     element: <AppLayout />,
