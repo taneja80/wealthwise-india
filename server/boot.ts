@@ -4,6 +4,7 @@ import type { HttpBindings } from "@hono/node-server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
+import { toAbsoluteFetchRequest } from "./lib/absolute-request";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
 
@@ -12,9 +13,11 @@ app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 // Health check endpoint (non-tRPC, for load balancers / uptime monitors)
 app.get("/api/ping", (c) => c.json({ ok: true, ts: Date.now() }));
 app.use("/api/trpc/*", async (c) => {
+  // Vercel may pass a path-only Request URL; tRPC requires an absolute URL.
+  const req = toAbsoluteFetchRequest(c.req.raw);
   return fetchRequestHandler({
     endpoint: "/api/trpc",
-    req: c.req.raw,
+    req,
     router: appRouter,
     createContext,
   });
