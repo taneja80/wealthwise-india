@@ -129,6 +129,9 @@ export default function Dashboard() {
   const { data: holdings, dataUpdatedAt: holdingsUpdatedAt } = trpc.asset.listHoldings.useQuery(undefined, {
     enabled: !!user,
   });
+  const { data: taxProfile } = trpc.tax.getProfile.useQuery(undefined, {
+    enabled: !!user,
+  });
   const { data: gapReport } = trpc.allocation.compareToHoldings.useQuery(undefined, {
     enabled: !!user,
   });
@@ -197,6 +200,13 @@ export default function Dashboard() {
     hasHoldings &&
     !!gapReport?.ready &&
     (gapReport.actions?.length ?? 0) > 0;
+  const showTaxNudge =
+    hasProfile &&
+    monthlyIncome > 0 &&
+    totalGoals > 0 &&
+    !taxProfile &&
+    !showPortfolioNudge &&
+    !showAlignNudge;
 
   // Financial health score (0-100)
   const healthScore = (() => {
@@ -447,6 +457,34 @@ export default function Dashboard() {
                       </Button>
                     )}
                   </div>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
+
+        {showTaxNudge && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.14 }}>
+            <Card className="border-red-200/60 bg-gradient-to-r from-red-50/80 via-transparent to-[#d4a843]/8 overflow-hidden">
+              <CardContent className="p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-red-500/10 flex items-center justify-center shrink-0">
+                      <Calculator className="w-5 h-5 text-red-500" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-[#0f1a2e]">Optimise this year&apos;s tax</h3>
+                      <p className="text-sm text-muted-foreground">
+                        Income is on file — compare old vs new regime, fill 80C/80D, and lock a recommended pick.
+                      </p>
+                    </div>
+                  </div>
+                  <Button asChild className="bg-[#1a2744] hover:bg-[#1a2744]/90 shrink-0">
+                    <Link to="/tax-planning">
+                      Open Tax Planning
+                      <ArrowRight className="w-4 h-4 ml-2" />
+                    </Link>
+                  </Button>
                 </div>
               </CardContent>
             </Card>

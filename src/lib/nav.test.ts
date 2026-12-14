@@ -4,6 +4,7 @@ import {
   navGroups,
   portfolioSteps,
   setupSteps,
+  taxSteps,
 } from "./nav";
 
 describe("navGroups", () => {
@@ -63,6 +64,15 @@ describe("setup and portfolio steps", () => {
       "/assets",
       "/allocation",
       "/mf-search",
+    ]);
+  });
+
+  it("orders tax journey: income → deductions → compare → act", () => {
+    expect(taxSteps.map((s) => s.id)).toEqual([
+      "income",
+      "deductions",
+      "compare",
+      "act",
     ]);
   });
 });

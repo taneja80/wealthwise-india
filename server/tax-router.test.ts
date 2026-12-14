@@ -95,6 +95,7 @@ describe("rebates and marginal rates", () => {
 describe("compareTaxRegimes", () => {
   it("recommends new regime when deductions are near zero", () => {
     const result = compareTaxRegimes(1_800_000, {
+      regime: "old",
       section80c: "0",
       section80dSelf: "0",
       section80dParents: "0",
@@ -114,10 +115,19 @@ describe("compareTaxRegimes", () => {
     expect(result.newRegime.taxPayable).toBeLessThan(result.oldRegime.taxPayable);
     expect(result.unused80c).toBe(150_000);
     expect(result.suggestions.some((s) => s.includes("NPS"))).toBe(true);
+    expect(result.nextSteps.some((s) => s.id === "switch-regime")).toBe(true);
+    expect(result.nextSteps.some((s) => s.id === "maximize-80c")).toBe(true);
+    expect(result.nextSteps.find((s) => s.id === "switch-regime")?.apply).toEqual({
+      type: "regime",
+      value: "new",
+    });
+    expect(result.oldRegime.marginalRate).toBeGreaterThanOrEqual(0);
+    expect(result.chosenRegime).toBe("old");
   });
 
   it("prefers old regime when deductions are maximized", () => {
     const result = compareTaxRegimes(1_800_000, {
+      regime: "old",
       section80c: "150000",
       section80dSelf: "25000",
       section80dParents: "25000",
@@ -133,7 +143,10 @@ describe("compareTaxRegimes", () => {
     });
 
     expect(result.unused80c).toBe(0);
+    expect(result.unusedNps).toBe(0);
     expect(result.recommendedRegime).toBe("old");
     expect(result.oldRegime.taxPayable).toBeLessThanOrEqual(result.newRegime.taxPayable);
+    expect(result.nextSteps.some((s) => s.id === "switch-regime")).toBe(false);
+    expect(result.nextSteps.some((s) => s.id === "ask-advisor")).toBe(true);
   });
 });
