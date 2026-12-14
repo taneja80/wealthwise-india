@@ -7,7 +7,13 @@ The app is a Vite React SPA + Hono/tRPC API + Postgres. **Production target is V
 ### 1. Database (Supabase)
 
 1. Create a Supabase project (or use the existing `wealthwise-india` project).
-2. Apply schema with Drizzle migrations / `npm run db:push` against the DB, or use the migrations already applied via MCP.
+2. Apply **versioned** Drizzle migrations (never boot-time `push --force`):
+
+   ```bash
+   DATABASE_URL='postgresql://…:6543/postgres?pgbouncer=true' npm run db:migrate
+   ```
+
+   Migrations live in `db/migrations/`. Generate new ones with `npm run db:generate` after schema edits. Prefer migrate over `db:push` for any shared database.
 3. Copy the **Transaction pooler** connection string (port **6543**) from  
    Supabase → Project Settings → Database → Connection string.
 4. Prefer appending `?pgbouncer=true` if it is not already present.
@@ -27,7 +33,10 @@ On Vercel, AI Gateway is preferred when no Gemini key is set (uses `VERCEL_OIDC_
 
 1. Import the GitHub repo `taneja80/wealthwise-india` into Vercel (team of your choice).
 2. Framework preset: leave as configured by `vercel.json` (custom Build Output API via `scripts/vercel-build.mjs`).
-3. Set environment variables (Production + Preview):
+3. Set environment variables for **Production and Preview** (see parity notes below).
+4. Deploy. The app serves the SPA from CDN and `/api/*` from one Node serverless function (`maxDuration` 60s).
+
+### Environment variables (Production + Preview)
 
 | Variable | Required | Source |
 |----------|----------|--------|
@@ -43,16 +52,37 @@ On Vercel, AI Gateway is preferred when no Gemini key is set (uses `VERCEL_OIDC_
 
 \*Or rely on AI Gateway OIDC when deployed on Vercel.
 
-4. Deploy. The app serves the SPA from CDN and `/api/*` from one Node serverless function (`maxDuration` 60s).
+**Do not commit secrets.** Set values in the Vercel dashboard (or `vercel env add`). This repo never invents or stores Production/Preview secret values.
 
-### Local development
+### Preview environment parity
+
+PR Deploy Previews need the same runtime vars as Production or auth/DB/AI will fail silently:
+
+1. In Vercel → Project → Settings → Environment Variables, enable at least:
+   - `DATABASE_URL` for **Preview** (dedicated Supabase branch/DB recommended; sharing Production is possible but risky)
+   - `JWT_SECRET` for **Preview**
+   - `GEMINI_API_KEY` for **Preview** (or ensure AI Gateway OIDC works on Preview)
+   - `RESEND_API_KEY` if you want forgot-password emails from Preview URLs
+2. After schema migrations land on `main`, run `npm run db:migrate` against the **Preview** `DATABASE_URL` as well if Preview uses a separate database.
+3. Migrations are **not** run during `vercel-build` or serverless cold start — apply them deliberately (local machine or a one-off job) with the target `DATABASE_URL`.
+
+### Schema deploys (safe path)
+
+| Do | Don't |
+|----|-------|
+| `npm run db:generate` → review SQL → commit under `db/migrations/` | `drizzle-kit push --force` on Production/Preview |
+| `npm run db:migrate` against the target `DATABASE_URL` | Schema push at app boot / Render-style startCommand |
+| Keep Production and Preview DBs migrated in lockstep with code | Rely on auto-push from the serverless function |
+
+## Local development
 
 ```bash
 npm install
 npm run dev        # embedded Postgres + migrations + Vite (:3000)
+npm run db:seed    # optional demo user (see below)
 ```
 
-Optional `.env`:
+Optional `.env` (copy from `.env.example`):
 
 ```
 DATABASE_URL=...          # omit to use embedded Postgres
@@ -62,11 +92,17 @@ APP_URL=http://localhost:3000
 RESEND_API_KEY=...        # optional locally; reset links print to the server console without it
 ```
 
-Apply the latest Drizzle migrations (includes `password_reset_tokens`) before relying on forgot-password in a shared database.
+### Demo seed
 
-## Legacy — Render
+```bash
+npm run db:seed
+```
 
-`render.yaml` remains for reference but is no longer the recommended path (free web sleep + free Postgres expiry). Prefer Vercel + Supabase above.
+Creates/refreshes `demo@wealthwise.local` / `DemoPass1!` with profile, goals, and sample holdings. **Local/demo only** — do not use these credentials on shared Preview/Production databases.
+
+## Render (deprecated)
+
+The Render blueprint (`render.yaml`) was removed. It previously ran `drizzle-kit push --force` at boot, which is unsafe for shared Postgres. Prefer Vercel + Supabase above. Free Render web services also sleep after inactivity and free Postgres expires.
 
 ## Health check
 

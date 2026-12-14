@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { flatNavItems, navGroups } from "@/lib/nav";
+import { navGroups } from "@/lib/nav";
 
 function NavLinkList({
   onNavigate,
@@ -293,6 +293,3 @@ export function AppLayout() {
     </div>
   );
 }
-
-// Re-export for any stray imports
-export { flatNavItems };

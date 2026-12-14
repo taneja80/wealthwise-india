@@ -9,11 +9,32 @@
 - Routes: filesystem → `/api/*` to the function → SPA fallback to `index.html`
 - Backend source lives in `server/` (not `api/`) to avoid Vercel Hobby’s 12-function limit from auto-detecting every file
 
-## Database
+## Database migrations
 
 - Production DB: **Supabase Postgres** (transaction pooler, port 6543)
-- Schema: Drizzle migrations under `db/migrations/`
-- Do **not** run `drizzle-kit push --force` on every boot (legacy Render behavior)
+- Schema source of truth: versioned SQL under `db/migrations/` + Drizzle journal
+- Apply with:
+
+  ```bash
+  DATABASE_URL='…pooler…:6543/postgres?pgbouncer=true' npm run db:migrate
+  ```
+
+  (`scripts/db-migrate.mjs` — idempotent; refuses `--force` push workflows)
+
+- **Do not** run `drizzle-kit push --force` on every boot (legacy Render behavior; blueprint removed)
+- **Do not** migrate inside the Vercel serverless function or build by default — apply migrations as an explicit ops step against Production (and Preview if separate)
+
+## Preview parity checklist
+
+Before expecting a PR Deploy Preview to work end-to-end, confirm in Vercel env (Preview scope):
+
+- [ ] `DATABASE_URL`
+- [ ] `JWT_SECRET`
+- [ ] `GEMINI_API_KEY` (or AI Gateway OIDC on Preview)
+- [ ] Migrations applied on the Preview database when schema changed
+- [ ] Optional: `RESEND_API_KEY` / `APP_URL` for reset-email flows
+
+Values are set in the Vercel dashboard only — never commit them.
 
 ## AI
 
