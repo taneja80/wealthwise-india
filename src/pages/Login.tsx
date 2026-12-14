@@ -40,6 +40,7 @@ export default function Login() {
     onSuccess: (data) => {
       setPassword("");
       if (data.success) {
+        // Returning users land on the hub; incomplete setup is guided from Dashboard.
         window.location.href = "/dashboard";
       } else {
         setError(data.error ?? "Login failed");
@@ -52,7 +53,8 @@ export default function Login() {
     onSuccess: (data) => {
       setPassword("");
       if (data.success) {
-        window.location.href = "/dashboard";
+        // New accounts start the setup journey immediately.
+        window.location.href = "/profile-setup";
       } else {
         setError(data.error ?? "Registration failed");
       }

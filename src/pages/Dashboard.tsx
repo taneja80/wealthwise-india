@@ -56,6 +56,7 @@ import {
   Circle,
 } from "lucide-react";
 import { formatCurrency, formatCompact, formatPercent } from "@/lib/format";
+import { setupSteps } from "@/lib/nav";
 
 function timeAgo(timestamp: number): string {
   if (!timestamp) return "";
@@ -267,54 +268,93 @@ export default function Dashboard() {
           </div>
         </motion.div>
 
-        {!hasProfile && (
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
-            <Card className="border-[#d4a843]/30 bg-gradient-to-r from-[#d4a843]/5 to-transparent">
-              <CardContent className="p-6">
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-10 h-10 rounded-full bg-[#d4a843]/10 flex items-center justify-center">
-                    <Wallet className="w-5 h-5 text-[#d4a843]" />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-[#0f1a2e]">Welcome to WealthWise!</h3>
-                    <p className="text-sm text-muted-foreground">Complete these 3 steps to unlock your personalized financial plan</p>
-                  </div>
-                </div>
-                <div className="grid sm:grid-cols-3 gap-3">
-                  {[
-                    { step: 1, label: "Set Up Profile", description: "Age, profession, family details", path: "/profile-setup", done: !!userProfile },
-                    { step: 2, label: "Financial Details", description: "Income, expenses, assets & liabilities", path: "/financial-profile", done: !!financialProfile },
-                    { step: 3, label: "Create First Goal", description: "Retirement, home, education, etc.", path: "/goals", done: totalGoals > 0 },
-                  ].map((item) => (
-                    <Link key={item.step} to={item.path}>
-                      <div className={`p-4 rounded-xl border transition-all hover:shadow-md ${
-                        item.done
-                          ? "bg-emerald-50 border-emerald-200"
-                          : "bg-white border-border hover:border-[#d4a843]/50"
-                      }`}>
-                        <div className="flex items-center gap-2 mb-2">
-                          {item.done ? (
-                            <CheckCircle2 className="w-5 h-5 text-emerald-500" />
-                          ) : (
-                            <Circle className="w-5 h-5 text-muted-foreground/30" />
-                          )}
-                          <span className="text-xs font-medium text-muted-foreground">Step {item.step}</span>
-                        </div>
-                        <p className={`text-sm font-semibold ${item.done ? "text-emerald-700" : "text-[#0f1a2e]"}`}>{item.label}</p>
-                        <p className="text-xs text-muted-foreground mt-0.5">{item.description}</p>
-                        {!item.done && (
-                          <span className="inline-flex items-center gap-1 text-xs text-[#d4a843] font-medium mt-2">
-                            Get started <ArrowRight className="w-3 h-3" />
-                          </span>
-                        )}
+        {!hasProfile && (() => {
+          const checklist = setupSteps.map((item) => ({
+            ...item,
+            done:
+              item.step === 1
+                ? !!userProfile
+                : item.step === 2
+                  ? !!financialProfile
+                  : totalGoals > 0,
+          }));
+          const doneCount = checklist.filter((s) => s.done).length;
+          const nextStep = checklist.find((s) => !s.done) ?? checklist[0];
+          return (
+            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
+              <Card className="border-[#d4a843]/30 bg-gradient-to-r from-[#d4a843]/5 to-transparent overflow-hidden">
+                <CardContent className="p-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-5">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-[#d4a843]/10 flex items-center justify-center shrink-0">
+                        <Wallet className="w-5 h-5 text-[#d4a843]" />
                       </div>
-                    </Link>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          </motion.div>
-        )}
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-[#0f1a2e]">Finish your setup</h3>
+                        <p className="text-sm text-muted-foreground">
+                          {doneCount} of {checklist.length} steps done — next: {nextStep.label}
+                        </p>
+                      </div>
+                    </div>
+                    <Button asChild className="bg-[#1a2744] hover:bg-[#1a2744]/90 shrink-0">
+                      <Link to={nextStep.path}>
+                        Continue setup
+                        <ArrowRight className="w-4 h-4 ml-2" />
+                      </Link>
+                    </Button>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#d4a843]/15 mb-5 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#d4a843] transition-all duration-500"
+                      style={{ width: `${(doneCount / checklist.length) * 100}%` }}
+                    />
+                  </div>
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    {checklist.map((item) => {
+                      const isNext = item.path === nextStep.path && !item.done;
+                      return (
+                        <Link key={item.step} to={item.path}>
+                          <div
+                            className={`p-4 rounded-xl border transition-all hover:shadow-md h-full ${
+                              item.done
+                                ? "bg-emerald-50 border-emerald-200"
+                                : isNext
+                                  ? "bg-white border-[#d4a843] shadow-sm ring-1 ring-[#d4a843]/20"
+                                  : "bg-white border-border hover:border-[#d4a843]/50"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 mb-2">
+                              {item.done ? (
+                                <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                              ) : (
+                                <Circle className={`w-5 h-5 ${isNext ? "text-[#d4a843]" : "text-muted-foreground/30"}`} />
+                              )}
+                              <span className="text-xs font-medium text-muted-foreground">Step {item.step}</span>
+                              {isNext && (
+                                <span className="ml-auto text-[10px] font-semibold uppercase tracking-wide text-[#d4a843]">
+                                  Next
+                                </span>
+                              )}
+                            </div>
+                            <p className={`text-sm font-semibold ${item.done ? "text-emerald-700" : "text-[#0f1a2e]"}`}>
+                              {item.label}
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-0.5">{item.description}</p>
+                            {!item.done && (
+                              <span className="inline-flex items-center gap-1 text-xs text-[#d4a843] font-medium mt-2">
+                                {isNext ? "Continue" : "Open"} <ArrowRight className="w-3 h-3" />
+                              </span>
+                            )}
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </CardContent>
+              </Card>
+            </motion.div>
+          );
+        })()}
 
         {/* Stats Cards */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -521,15 +561,19 @@ export default function Dashboard() {
           </motion.div>
         )}
 
-        {/* Quick Actions */}
+        {/* Quick Actions — mirrors Plan / Portfolio / Tools journeys */}
+        <div>
+          <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground mb-3">
+            Where to go next
+          </h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
-            { title: "Manage Goals", description: `${totalGoals} goals with ${formatCompact(totalTarget)} target`, icon: Target, path: "/goals", color: "from-purple-500/10 to-purple-500/5", iconColor: "text-purple-600", tooltip: "Create, edit and track progress on all your financial goals" },
-            { title: "Cash Flow Projections", description: "30-year forecast with inflation scenarios", icon: TrendingUp, path: "/cash-flow", color: "from-emerald-500/10 to-emerald-500/5", iconColor: "text-emerald-600", tooltip: "See how your income, expenses, and net worth will evolve over decades" },
-            { title: "Investment Allocation", description: "Asset class recommendations per goal", icon: PieChart, path: "/allocation", color: "from-[#d4a843]/10 to-[#d4a843]/5", iconColor: "text-[#d4a843]", tooltip: "Get personalized equity, debt, gold, and real estate allocation for each goal" },
-            { title: "Tax Planning", description: "Optimize tax under old & new regime", icon: Calculator, path: "/tax-planning", color: "from-red-500/10 to-red-500/5", iconColor: "text-red-500", tooltip: "Compare tax under old vs new regime and find deductions to maximize savings" },
-            { title: "Asset Classes", description: "Track investments by asset class", icon: Landmark, path: "/assets", color: "from-blue-500/10 to-blue-500/5", iconColor: "text-blue-500", tooltip: "Track holdings, project growth, and see CAPM-based optimal allocation" },
-            { title: "Retirement Planning", description: "Post-retirement expense modeling", icon: Shield, path: "/retirement", color: "from-emerald-600/10 to-emerald-600/5", iconColor: "text-emerald-600", tooltip: "Model post-retirement expenses with healthcare inflation and corpus planning" },
+            { title: "Goals", description: totalGoals > 0 ? `${totalGoals} goals · ${formatCompact(totalTarget)} target` : "Create retirement, home, or education goals", icon: Target, path: "/goals", color: "from-purple-500/10 to-purple-500/5", iconColor: "text-purple-600", tooltip: "Create, edit and track progress on all your financial goals" },
+            { title: "Cash Flow", description: "30-year income and savings forecast", icon: TrendingUp, path: "/cash-flow", color: "from-emerald-500/10 to-emerald-500/5", iconColor: "text-emerald-600", tooltip: "See how your income, expenses, and net worth will evolve over decades" },
+            { title: "Holdings", description: "Track investments and import CAS", icon: Landmark, path: "/assets", color: "from-blue-500/10 to-blue-500/5", iconColor: "text-blue-500", tooltip: "Track holdings, project growth, and see CAPM-based optimal allocation" },
+            { title: "Tax Planning", description: "Old vs new regime comparison", icon: Calculator, path: "/tax-planning", color: "from-red-500/10 to-red-500/5", iconColor: "text-red-500", tooltip: "Compare tax under old vs new regime and find deductions to maximize savings" },
+            { title: "Retirement", description: "Corpus and SIP needed to retire", icon: Shield, path: "/retirement", color: "from-emerald-600/10 to-emerald-600/5", iconColor: "text-emerald-600", tooltip: "Model post-retirement expenses with healthcare inflation and corpus planning" },
+            { title: "Allocation", description: "Recommended mix by goal", icon: PieChart, path: "/allocation", color: "from-[#d4a843]/10 to-[#d4a843]/5", iconColor: "text-[#d4a843]", tooltip: "Get personalized equity, debt, gold, and real estate allocation for each goal" },
           ].map((action, i) => {
             const Icon = action.icon;
             return (
@@ -558,6 +602,7 @@ export default function Dashboard() {
               </motion.div>
             );
           })}
+        </div>
         </div>
 
         {/* Recent Goals */}

@@ -1,0 +1,208 @@
+import type { LucideIcon } from "lucide-react";
+import {
+  LayoutDashboard,
+  Target,
+  TrendingUp,
+  PieChart,
+  MessageSquare,
+  User,
+  Calculator,
+  Landmark,
+  Shield,
+  Upload,
+  Banknote,
+  Globe,
+  BarChart3,
+  GitCompareArrows,
+  CalendarClock,
+  Users,
+  Coins,
+  WalletCards,
+} from "lucide-react";
+
+export type NavItem = {
+  label: string;
+  path: string;
+  icon: LucideIcon;
+  description?: string;
+};
+
+export type NavGroup = {
+  id: string;
+  label: string;
+  items: NavItem[];
+};
+
+/**
+ * Grouped navigation — mirrors the customer journey:
+ * Overview → Plan → Portfolio → Tools → Account
+ */
+export const navGroups: NavGroup[] = [
+  {
+    id: "overview",
+    label: "Overview",
+    items: [
+      {
+        label: "Dashboard",
+        path: "/dashboard",
+        icon: LayoutDashboard,
+        description: "Health score, insights, and next steps",
+      },
+    ],
+  },
+  {
+    id: "plan",
+    label: "Plan",
+    items: [
+      {
+        label: "Goals",
+        path: "/goals",
+        icon: Target,
+        description: "Track SIPs and goal progress",
+      },
+      {
+        label: "Cash Flow",
+        path: "/cash-flow",
+        icon: TrendingUp,
+        description: "30-year income and savings forecast",
+      },
+      {
+        label: "Retirement",
+        path: "/retirement",
+        icon: Shield,
+        description: "Corpus and SIP needed to retire",
+      },
+      {
+        label: "Tax Planning",
+        path: "/tax-planning",
+        icon: Calculator,
+        description: "Old vs new regime comparison",
+      },
+      {
+        label: "Allocation",
+        path: "/allocation",
+        icon: PieChart,
+        description: "Recommended mix by goal",
+      },
+    ],
+  },
+  {
+    id: "portfolio",
+    label: "Portfolio",
+    items: [
+      {
+        label: "Holdings",
+        path: "/assets",
+        icon: Landmark,
+        description: "Track investments and P&L",
+      },
+      {
+        label: "Import",
+        path: "/import",
+        icon: Upload,
+        description: "Paste CAS or broker statements",
+      },
+      {
+        label: "MF Search",
+        path: "/mf-search",
+        icon: BarChart3,
+        description: "Search Indian mutual funds",
+      },
+      {
+        label: "Expenses",
+        path: "/expenses",
+        icon: Coins,
+        description: "Monthly category spend",
+      },
+      {
+        label: "Recurring",
+        path: "/recurring",
+        icon: CalendarClock,
+        description: "SIPs, EMIs, and subscriptions",
+      },
+    ],
+  },
+  {
+    id: "tools",
+    label: "Tools",
+    items: [
+      {
+        label: "SIP Calculator",
+        path: "/sip-calculator",
+        icon: TrendingUp,
+        description: "Project SIP growth",
+      },
+      {
+        label: "EMI Calculator",
+        path: "/emi-calculator",
+        icon: Banknote,
+        description: "Loan EMI and amortization",
+      },
+      {
+        label: "What-If",
+        path: "/what-if",
+        icon: GitCompareArrows,
+        description: "Compare planning scenarios",
+      },
+      {
+        label: "Currency",
+        path: "/currency",
+        icon: Globe,
+        description: "Convert FX to INR",
+      },
+      {
+        label: "Advisor",
+        path: "/advisor",
+        icon: MessageSquare,
+        description: "Ask Gemini about your plan",
+      },
+    ],
+  },
+  {
+    id: "account",
+    label: "Account",
+    items: [
+      {
+        label: "Profile",
+        path: "/profile-setup",
+        icon: User,
+        description: "Age, family, city",
+      },
+      {
+        label: "Financial Profile",
+        path: "/financial-profile",
+        icon: WalletCards,
+        description: "Income, expenses, assets",
+      },
+      {
+        label: "Family",
+        path: "/family",
+        icon: Users,
+        description: "Household members",
+      },
+    ],
+  },
+];
+
+export const flatNavItems: NavItem[] = navGroups.flatMap((g) => g.items);
+
+export const setupSteps = [
+  {
+    step: 1,
+    label: "Set Up Profile",
+    description: "Age, profession, family details",
+    path: "/profile-setup",
+  },
+  {
+    step: 2,
+    label: "Financial Details",
+    description: "Income, expenses, assets & liabilities",
+    path: "/financial-profile",
+  },
+  {
+    step: 3,
+    label: "Create First Goal",
+    description: "Retirement, home, education, etc.",
+    path: "/goals",
+  },
+] as const;
