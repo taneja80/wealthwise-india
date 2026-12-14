@@ -4,7 +4,7 @@ import { getDb } from "./queries/connection";
 import { chatMessages, userProfiles, financialProfiles, goals as goalsTable, assetHoldings } from "@db/schema";
 import { eq, sql } from "drizzle-orm";
 import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
-import { env } from "./lib/env";
+import { generateChatCompletion } from "./lib/llm";
 
 function buildFinancialContext(
   profile: { age: number; profession: string | null; familyStatus: string | null; dependents: number | null } | undefined,
@@ -128,36 +128,21 @@ Be concise, practical, and culturally aware of Indian financial context. Use rup
 
 When the user's financial context is provided below, use it to give personalized, specific advice. Reference their actual numbers, goals, and portfolio when relevant. If they ask general questions, still give general answers but relate it to their situation when helpful.${financialContext}`;
 
-      const messages = [
+      const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
         { role: "system", content: systemPrompt },
         ...history.reverse().map((h) => ({
-          role: h.role as "user" | "assistant",
+          role: (h.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
           content: h.content,
         })),
         { role: "user", content: input.message },
       ];
 
       try {
-        // Use Ollama (local open-source LLM) with OpenAI-compatible API
-        const response = await fetch(`${env.ollamaUrl}/v1/chat/completions`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: env.ollamaModel,
-            messages,
-            temperature: 0.7,
-            max_tokens: 500,
-          }),
-          signal: AbortSignal.timeout(30000),
+        const { content: assistantMessage } = await generateChatCompletion(messages, {
+          temperature: 0.7,
+          maxTokens: 500,
+          timeoutMs: 45_000,
         });
-
-        if (!response.ok) {
-          throw new Error(`Ollama returned ${response.status}`);
-        }
-
-        const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const assistantMessage = data.choices?.[0]?.message?.content ??
-          "I'm sorry, I couldn't generate a response at the moment. Please try again.";
 
         await db.insert(chatMessages).values({
           userId: ctx.user.id,
@@ -170,7 +155,7 @@ When the user's financial context is provided below, use it to give personalized
         console.error("[chat] LLM service error:", error instanceof Error ? error.message : error);
 
         const fallbackResponse =
-          "I'm temporarily unable to respond. Make sure Ollama is running locally (ollama serve) with a model pulled (e.g. ollama pull llama3.2).";
+          "I'm temporarily unable to respond. Configure GEMINI_API_KEY (or AI_GATEWAY_API_KEY on Vercel) and try again.";
 
         // Don't persist fallback messages to avoid DB bloat
         return { response: fallbackResponse };

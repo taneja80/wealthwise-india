@@ -1,12 +1,10 @@
+# LEGACY — prefer Vercel + Supabase (see HOSTING.md). Kept for reference only.
 services:
   - type: web
     name: wealthwise-india
     runtime: node
     plan: free
     region: oregon
-    # Schema sync runs at startup (not build): on a first blueprint deploy the
-    # database is often still provisioning while the build runs, and the
-    # database is always reachable by the time the service boots.
     buildCommand: npm install --include=dev && npm run build
     startCommand: npx drizzle-kit push --force --verbose && npm start
     envVars:
@@ -20,11 +18,10 @@ services:
           property: connectionString
       - key: JWT_SECRET
         generateValue: true
-      # Ollama LLM (set if using remote Ollama instance)
-      - key: OLLAMA_URL
+      - key: GEMINI_API_KEY
         sync: false
-      - key: OLLAMA_MODEL
-        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
     healthCheckPath: /api/ping
 
 databases:

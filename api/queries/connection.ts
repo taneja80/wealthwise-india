@@ -16,12 +16,20 @@ function createDrizzle() {
     throw new Error("DATABASE_URL environment variable is required");
   }
 
+  // On Vercel (and other serverless hosts) keep the pool tiny. Prefer a
+  // Supabase/Neon *transaction* pooler URL in DATABASE_URL.
+  const isServerless = Boolean(process.env.VERCEL) || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+
   pool = new Pool({
     connectionString,
-    // Keep a small pool so concurrent tRPC batches / multi-tab use don't
-    // serialize on a single Client (which pg does not support safely).
-    max: 10,
-    idleTimeoutMillis: 30_000,
+    max: isServerless ? 1 : 10,
+    idleTimeoutMillis: isServerless ? 5_000 : 30_000,
+    connectionTimeoutMillis: 10_000,
+    // PgBouncer transaction mode does not support prepared statements.
+    ...(connectionString.includes("pooler.supabase.com") ||
+    connectionString.includes("pgbouncer=true")
+      ? { allowExitOnIdle: isServerless }
+      : {}),
   });
 
   const db = drizzle(pool, { schema: fullSchema });

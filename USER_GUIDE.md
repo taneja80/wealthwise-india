@@ -203,6 +203,7 @@ Standard deduction: ₹50,000 | Section 87A rebate: income ≤ ₹5L
 
 ## AI Chat Assistant
 
+- Powered by **Gemini 3.8 Flash** (Google AI / Vercel AI Gateway)
 - Ask natural language questions about your finances
 - Get personalized suggestions based on your actual portfolio and goals
 - Examples: "Should I increase my SIP?", "Am I saving enough for retirement?", "Which fund is better for my risk profile?"
@@ -232,11 +233,12 @@ Standard deduction: ₹50,000 | Section 87A rebate: income ≤ ₹5L
 
 | Layer | Technology |
 |-------|-----------|
-| Frontend | React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui, Framer Motion |
-| Backend | Hono (Node.js), tRPC (type-safe APIs), Zod validation |
-| Database | PostgreSQL with Drizzle ORM |
-| Auth | OAuth + Local email/password with secure session cookies |
-| Deployment | Render.com (render.yaml) |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS, shadcn/ui, Framer Motion |
+| Backend | Hono (Node.js / Vercel serverless), tRPC (type-safe APIs), Zod validation |
+| Database | Supabase Postgres with Drizzle ORM |
+| Auth | Local email/password with secure session cookies |
+| AI | Gemini 3.8 Flash (direct API or Vercel AI Gateway) |
+| Deployment | Vercel (see `vercel.json` / `HOSTING.md`) |
 
 ---
 
