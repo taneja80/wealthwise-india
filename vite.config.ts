@@ -99,6 +99,33 @@ export default defineConfig(async ({ command }) => {
     build: {
       outDir: path.resolve(__dirname, "dist/public"),
       emptyOutDir: true,
+      // Route-level React.lazy already splits pages; keep heavy vendors separate
+      // so the initial JS payload stays well under the ~1.4MB warning.
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (!id.includes("node_modules")) return
+            if (id.includes("recharts") || id.includes("d3-") || id.includes("victory-vendor")) {
+              return "charts"
+            }
+            if (id.includes("framer-motion")) return "motion"
+            if (id.includes("@tanstack") || id.includes("@trpc") || id.includes("superjson")) {
+              return "data"
+            }
+            if (
+              id.includes("/react/") ||
+              id.includes("/react-dom/") ||
+              id.includes("react-router") ||
+              id.includes("scheduler")
+            ) {
+              return "react-vendor"
+            }
+            if (id.includes("lucide-react")) return "icons"
+            if (id.includes("@radix-ui")) return "radix"
+          },
+        },
+      },
+      chunkSizeWarningLimit: 600,
     },
   }
 })

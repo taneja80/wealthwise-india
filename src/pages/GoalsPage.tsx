@@ -54,6 +54,7 @@ import {
 } from "lucide-react";
 import { formatCurrency, formatCompact, formatPercent } from "@/lib/format";
 import { toast } from "sonner";
+import { PlanJourney } from "@/components/PlanJourney";
 
 const goalTemplates = [
   { category: "retirement", name: "Retirement Corpus", icon: Shield, defaultAmount: 50000000, defaultYears: 25, defaultReturn: 10 },
@@ -234,6 +235,9 @@ export default function GoalsPage() {
     expectedReturn: "8",
   });
 
+  const { data: cashFlowRows } = trpc.cashFlow.get.useQuery(undefined, {
+    enabled: !!user,
+  });
   const { data: goals, isLoading } = trpc.goals.list.useQuery(undefined, {
     enabled: !!user,
   });
@@ -401,6 +405,11 @@ export default function GoalsPage() {
   return (
     <TooltipProvider delayDuration={300}>
       <div className="max-w-6xl mx-auto space-y-6">
+        <PlanJourney
+          active="goals"
+          hasGoals={(goals?.length ?? 0) > 0}
+          hasCashFlow={(cashFlowRows?.length ?? 0) > 0}
+        />
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}

@@ -52,6 +52,8 @@ On Vercel, AI Gateway is preferred when no Gemini key is set (uses `VERCEL_OIDC_
 
 \*Or rely on AI Gateway OIDC when deployed on Vercel.
 
+**Auth today:** email/password + session cookies + Resend reset. OAuth is deferred — see [`docs/oauth-plan.md`](./docs/oauth-plan.md).
+
 **Do not commit secrets.** Set values in the Vercel dashboard (or `vercel env add`). This repo never invents or stores Production/Preview secret values.
 
 ### Preview environment parity

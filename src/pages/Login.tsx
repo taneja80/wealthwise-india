@@ -9,6 +9,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { motion } from "framer-motion";
 import { ArrowRight, Wallet, LogIn, UserPlus, Eye, EyeOff, KeyRound, ArrowLeft } from "lucide-react";
 
+// OAuth (Google / GitHub / etc.) is intentionally not shown here.
+// See docs/oauth-plan.md — provider choice required before wiring real buttons.
+
 export default function Login() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");

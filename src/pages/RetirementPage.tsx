@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +23,9 @@ import {
   Target,
   ArrowRight,
   Info,
+  MessageSquare,
+  GitCompareArrows,
+  WalletCards,
 } from "lucide-react";
 import {
   AreaChart,
@@ -38,6 +42,7 @@ import {
   Line,
 } from "recharts";
 import { formatCurrency, formatCompact } from "@/lib/format";
+import { PlanJourney } from "@/components/PlanJourney";
 
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   return (
@@ -79,6 +84,8 @@ export default function RetirementPage() {
   const { data: monteCarlo } = trpc.retirement.monteCarlo.useQuery();
   const { data: fProfile } = trpc.profile.getFinancialProfile.useQuery();
   const { data: uProfile } = trpc.profile.getUserProfile.useQuery();
+  const { data: goals } = trpc.goals.list.useQuery();
+  const { data: cashFlow } = trpc.cashFlow.get.useQuery();
 
   const [form, setForm] = useState({
     retirementAge: model?.retirementAge ?? 60,
@@ -125,10 +132,19 @@ export default function RetirementPage() {
   const preRetirement = calculation?.preRetirement ?? [];
   const postRetirement = calculation?.postRetirement ?? [];
   const age = uProfile?.age ?? 30;
+  const hasGoals = (goals?.length ?? 0) > 0;
+  const hasCashFlow = (cashFlow?.length ?? 0) > 0;
+  const missingBasics = !fProfile || !uProfile;
 
   return (
     <TooltipProvider delayDuration={300}>
       <div className="max-w-6xl mx-auto space-y-6">
+        <PlanJourney
+          active="retirement"
+          hasGoals={hasGoals}
+          hasCashFlow={hasCashFlow}
+        />
+
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
           <div className="flex items-center gap-2 mb-1">
             <div className="w-8 h-8 rounded-lg bg-[#1a2744] flex items-center justify-center">
@@ -136,8 +152,36 @@ export default function RetirementPage() {
             </div>
             <h1 className="text-2xl font-bold text-[#0f1a2e]">Retirement Planning</h1>
           </div>
-          <p className="text-muted-foreground">Model post-retirement expenses with healthcare inflation and income sources</p>
+          <p className="text-muted-foreground">
+            Model corpus need, monthly SIP, healthcare inflation, and Monte Carlo outcomes
+          </p>
         </motion.div>
+
+        {missingBasics && (
+          <Card className="border-dashed border-2">
+            <CardContent className="p-8 text-center space-y-4">
+              <AlertCircle className="w-8 h-8 text-[#d4a843] mx-auto" />
+              <div>
+                <h3 className="font-semibold text-[#0f1a2e] mb-1">Profile needed for retirement math</h3>
+                <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                  Age and monthly expenses drive corpus and SIP calculations. Complete Financial
+                  Profile first, then tune parameters here.
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button asChild className="bg-[#1a2744] hover:bg-[#1a2744]/90">
+                  <Link to="/financial-profile">
+                    <WalletCards className="w-4 h-4 mr-2" />
+                    Financial Profile
+                  </Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/cash-flow">View cash flow</Link>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Summary Cards */}
         {summary && (
@@ -479,6 +523,54 @@ export default function RetirementPage() {
             </Tabs>
           </motion.div>
         </div>
+
+        {summary && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.35 }}>
+            <Card className="border-[#d4a843]/20 bg-gradient-to-r from-[#d4a843]/5 to-transparent">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-lg">Next steps</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  Cross-check the 30-year cash-flow path, stress-test assumptions, or ask Advisor.
+                </p>
+              </CardHeader>
+              <CardContent className="grid sm:grid-cols-3 gap-3">
+                <Button asChild variant="outline" className="justify-start h-auto py-3">
+                  <Link to="/cash-flow">
+                    <TrendingUp className="w-4 h-4 mr-2 text-[#d4a843]" />
+                    <span className="text-left">
+                      <span className="block font-semibold">Cash flow path</span>
+                      <span className="block text-xs text-muted-foreground font-normal">
+                        See income step-down at age {summary.retirementAge}
+                      </span>
+                    </span>
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" className="justify-start h-auto py-3">
+                  <Link to="/what-if">
+                    <GitCompareArrows className="w-4 h-4 mr-2 text-[#d4a843]" />
+                    <span className="text-left">
+                      <span className="block font-semibold">What-If scenarios</span>
+                      <span className="block text-xs text-muted-foreground font-normal">
+                        Delay retirement or raise SIP
+                      </span>
+                    </span>
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" className="justify-start h-auto py-3">
+                  <Link to="/advisor">
+                    <MessageSquare className="w-4 h-4 mr-2 text-[#d4a843]" />
+                    <span className="text-left">
+                      <span className="block font-semibold">Ask Advisor</span>
+                      <span className="block text-xs text-muted-foreground font-normal">
+                        Review corpus gap with Gemini
+                      </span>
+                    </span>
+                  </Link>
+                </Button>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
       </div>
     </TooltipProvider>
   );
