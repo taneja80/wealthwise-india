@@ -12,13 +12,13 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const root = resolve(__dirname, "..");
+
 /** @see scripts/vercel-func-config.json — useWebApi is required for Hono Response. */
 const vercelFuncConfig = JSON.parse(
   readFileSync(resolve(__dirname, "vercel-func-config.json"), "utf8"),
 );
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = resolve(__dirname, "..");
 const output = resolve(root, ".vercel/output");
 const staticDir = resolve(output, "static");
 const funcDir = resolve(output, "functions/api.func");
