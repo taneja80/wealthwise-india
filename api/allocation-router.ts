@@ -3,6 +3,7 @@ import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { investmentAllocations, goals } from "@db/schema";
 import { eq, and } from "drizzle-orm";
+import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
 
 const assetClassValues = ["equity", "debt", "gold", "real_estate", "liquid", "international"] as const;
 const riskLevels = ["conservative", "moderate", "aggressive"] as const;
@@ -115,7 +116,13 @@ function getAllocationForGoal(
 }
 
 export const allocationRouter = createRouter({
-  generate: authedQuery.query(async ({ ctx }) => {
+  /**
+   * Regenerate and persist investment allocations.
+   * Must be a mutation: this deletes and rewrites rows (never a GET/query).
+   */
+  generate: authedQuery.mutation(async ({ ctx }) => {
+    enforceRateLimit(ctx, "allocation:generate", RateLimits.mutation);
+
     const db = getDb();
     const goalList = await db.query.goals.findMany({
       where: eq(goals.userId, ctx.user.id),

@@ -5,13 +5,19 @@ function isLocalhost(headers: Headers): boolean {
   return host.startsWith("localhost:") || host.startsWith("127.0.0.1:");
 }
 
+/**
+ * Session cookie options for the same-origin SPA + API.
+ *
+ * Always use SameSite=Lax so cross-site navigations/requests cannot carry the
+ * session cookie (CSRF mitigation). Secure is enabled off localhost.
+ */
 export function getSessionCookieOptions(headers: Headers): CookieOptions {
   const localhost = isLocalhost(headers);
 
   return {
     httpOnly: true,
     path: "/",
-    sameSite: localhost ? "Lax" : "None",
+    sameSite: "Lax",
     secure: !localhost,
   };
 }

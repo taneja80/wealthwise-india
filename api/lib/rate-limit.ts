@@ -36,6 +36,33 @@ function checkRateLimit(key: string, maxRequests: number, windowMs: number): boo
 }
 
 /**
+ * Client IP for rate limiting when behind a reverse proxy that appends to
+ * X-Forwarded-For. Prefer the right-most hop (added by the trusted proxy) so
+ * clients cannot rotate keys by spoofing the left-most value.
+ *
+ * Falls back to X-Real-IP, then "unknown".
+ */
+export function getClientIp(headers: Headers): string {
+  const forwarded = headers.get("x-forwarded-for");
+  if (forwarded) {
+    const hops = forwarded
+      .split(",")
+      .map((h) => h.trim())
+      .filter(Boolean);
+    if (hops.length > 0) {
+      return hops[hops.length - 1]!;
+    }
+  }
+
+  const realIp = headers.get("x-real-ip")?.trim();
+  if (realIp) {
+    return realIp;
+  }
+
+  return "unknown";
+}
+
+/**
  * Extracts a rate-limit key from context.
  * Uses user ID if authenticated, otherwise falls back to a header-based identifier.
  */
@@ -43,9 +70,7 @@ function getKey(ctx: TrpcContext, prefix: string): string {
   if (ctx.user) {
     return `${prefix}:user:${ctx.user.id}`;
   }
-  // Use forwarded IP or a fallback for unauthenticated requests
-  const forwarded = ctx.req.headers.get("x-forwarded-for");
-  const ip = forwarded?.split(",")[0]?.trim() ?? "unknown";
+  const ip = getClientIp(ctx.req.headers);
   return `${prefix}:ip:${ip}`;
 }
 

@@ -22,23 +22,23 @@ describe("getSessionCookieOptions", () => {
     expect(opts.secure).toBe(false);
   });
 
-  it("returns None sameSite and secure for production host", () => {
+  it("returns Lax sameSite and secure for production host", () => {
     const opts = getSessionCookieOptions(makeHeaders("wealthwise.onrender.com"));
     expect(opts.httpOnly).toBe(true);
-    expect(opts.sameSite).toBe("None");
+    expect(opts.sameSite).toBe("Lax");
     expect(opts.secure).toBe(true);
     expect(opts.path).toBe("/");
   });
 
-  it("returns None sameSite for a custom domain", () => {
+  it("returns Lax sameSite for a custom domain", () => {
     const opts = getSessionCookieOptions(makeHeaders("api.wealthwise.in"));
-    expect(opts.sameSite).toBe("None");
+    expect(opts.sameSite).toBe("Lax");
     expect(opts.secure).toBe(true);
   });
 
-  it("handles empty host header as non-localhost", () => {
+  it("handles empty host header as non-localhost with Lax", () => {
     const opts = getSessionCookieOptions(new Headers());
-    expect(opts.sameSite).toBe("None");
+    expect(opts.sameSite).toBe("Lax");
     expect(opts.secure).toBe(true);
   });
 });
