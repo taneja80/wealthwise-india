@@ -1,56 +1,68 @@
-# Hosting WealthWise India (Free Tier)
+# Hosting WealthWise India
 
-The app is a full-stack Node.js service (Vite frontend + Hono/tRPC API + Postgres)
-and ships with a Render blueprint (`render.yaml`), so hosting is mostly clicking.
+The app is a Vite React SPA + Hono/tRPC API + Postgres. **Production target is Vercel + Supabase + Gemini 3.8 Flash.**
 
-## Option A — Render (recommended, uses the included blueprint)
+## Production — Vercel + Supabase (recommended)
 
-1. Sign up at [render.com](https://render.com) with your GitHub account.
-2. Dashboard → **New → Blueprint** → select the `wealthwise-india` repo.
-3. Render detects `render.yaml` and provisions:
-   - **Web service** (free plan) — builds with `npm install --include=dev && npm run build`; on each boot it syncs the database schema (`drizzle-kit push`) and then starts with `npm start`
-   - **Postgres database** (free plan) — connection string is injected as `DATABASE_URL` automatically
-   - `JWT_SECRET` is auto-generated
-4. Leave `OLLAMA_URL` / `OLLAMA_MODEL` blank unless you want the AI chat
-   feature backed by a remote Ollama instance.
-5. Your app goes live at `https://<service-name>.onrender.com`.
+### 1. Database (Supabase)
 
-### Free-tier caveats
+1. Create a Supabase project (or use the existing `wealthwise-india` project).
+2. Apply schema with Drizzle migrations / `npm run db:push` against the DB, or use the migrations already applied via MCP.
+3. Copy the **Transaction pooler** connection string (port **6543**) from  
+   Supabase → Project Settings → Database → Connection string.
+4. Prefer appending `?pgbouncer=true` if it is not already present.
 
-- **Sleep:** free web services sleep after ~15 minutes of inactivity; the first
-  visit after sleep takes 30–60 seconds (cold start).
-- **Database expiry:** Render's free Postgres expires after 30 days. For a
-  permanent free database, use [Neon](https://neon.tech) (free tier, no expiry):
-  create a project, copy the pooled connection string, and set it as the
-  `DATABASE_URL` env var on the Render service (overriding the bundled one).
+### 2. AI (Gemini 3.8 Flash)
 
-## Keep it awake (optional)
+Pick one:
 
-The app exposes a lightweight health endpoint used by Render's health check:
+| Mode | Env | Notes |
+|------|-----|--------|
+| Direct Google API | `GEMINI_API_KEY` + optional `GEMINI_MODEL=gemini-3.8-flash` | Get a key from [Google AI Studio](https://aistudio.google.com/apikey) |
+| Vercel AI Gateway | OIDC on Vercel (automatic) or `AI_GATEWAY_API_KEY` | Model default `google/gemini-3.8-flash` |
+
+On Vercel, AI Gateway is preferred when no Gemini key is set (uses `VERCEL_OIDC_TOKEN`).
+
+### 3. Vercel project
+
+1. Import the GitHub repo `taneja80/wealthwise-india` into Vercel (team of your choice).
+2. Framework preset: leave as configured by `vercel.json` (custom Build Output API via `scripts/vercel-build.mjs`).
+3. Set environment variables (Production + Preview):
+
+| Variable | Required | Source |
+|----------|----------|--------|
+| `DATABASE_URL` | yes | Supabase pooler URI |
+| `JWT_SECRET` | yes | Long random string |
+| `GEMINI_API_KEY` | recommended* | Google AI Studio |
+| `GEMINI_MODEL` | no | default `gemini-3.8-flash` |
+| `AI_GATEWAY_API_KEY` | no | if using Gateway locally / without OIDC |
+| `AI_GATEWAY_MODEL` | no | default `google/gemini-3.8-flash` |
+
+\*Or rely on AI Gateway OIDC when deployed on Vercel.
+
+4. Deploy. The app serves the SPA from CDN and `/api/*` from one Node serverless function (`maxDuration` 60s).
+
+### Local development
+
+```bash
+npm install
+npm run dev        # embedded Postgres + migrations + Vite (:3000)
+```
+
+Optional `.env`:
+
+```
+DATABASE_URL=...          # omit to use embedded Postgres
+JWT_SECRET=dev-secret
+GEMINI_API_KEY=...        # required for Advisor chat locally
+```
+
+## Legacy — Render
+
+`render.yaml` remains for reference but is no longer the recommended path (free web sleep + free Postgres expiry). Prefer Vercel + Supabase above.
+
+## Health check
 
 ```
 GET /api/ping   →   {"ok":true,"ts":...}
 ```
-
-Point a free [UptimeRobot](https://uptimerobot.com) HTTP monitor at
-`https://<your-app>.onrender.com/api/ping` every 5 minutes to prevent sleeping.
-
-## Option B — Railway / Fly.io
-
-- **Railway:** import the repo, add a Postgres plugin, set `DATABASE_URL` and
-  `JWT_SECRET`. $5 trial credit, then paid.
-- **Fly.io:** `fly launch` with a Dockerfile; small VMs are nearly free but
-  require a card on file.
-
-## Not recommended: Vercel/Netlify alone
-
-Those platforms are static/serverless; the Hono API would need to be rewritten
-as serverless functions. Render runs the app as-is.
-
-## Local development
-
-```bash
-npm run dev        # boots embedded Postgres + migrations + Vite, one command
-```
-
-A custom/remote `DATABASE_URL` in `.env` overrides the embedded database.
