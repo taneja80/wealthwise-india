@@ -11,6 +11,7 @@ import { cpSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { vercelFuncConfig } from "./vercel-func-config.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -54,18 +55,7 @@ await esbuild({
 
 writeFileSync(
   resolve(funcDir, ".vc-config.json"),
-  JSON.stringify(
-    {
-      runtime: "nodejs22.x",
-      handler: "index.js",
-      launcherType: "Nodejs",
-      shouldAddHelpers: true,
-      supportsResponseStreaming: true,
-      maxDuration: 60,
-    },
-    null,
-    2,
-  ),
+  JSON.stringify(vercelFuncConfig, null, 2),
 );
 
 writeFileSync(
