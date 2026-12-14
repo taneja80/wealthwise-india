@@ -28,10 +28,7 @@ jobs:
       - name: Type check
         run: npm run check -- --pretty false
 
-      # TODO: remove continue-on-error once the pre-existing lint debt
-      # (no-explicit-any, react-refresh, unused vars) is worked down.
       - name: Lint
-        continue-on-error: true
         run: npm run lint
 
       - name: Test

@@ -1,73 +1,30 @@
-# React + TypeScript + Vite
+# WealthWise India
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Personal finance planning app for India: goals, cash flow, tax, retirement, holdings import, and a Gemini-powered advisor.
 
-Currently, two official plugins are available:
+**Stack:** Vite + React + tRPC/Hono + Postgres (Supabase) · hosted on **Vercel** · AI via **Gemini 3.8 Flash** / Vercel AI Gateway.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Quick start
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm install
+npm run dev          # embedded Postgres + migrations + app on :3000
+npm run db:seed      # optional demo login: demo@wealthwise.local / DemoPass1!
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Copy `.env.example` → `.env` for secrets. `GEMINI_API_KEY` is needed for Advisor chat locally.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Scripts
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+| Command | Purpose |
+|---------|---------|
+| `npm run check` | Typecheck |
+| `npm run lint` | ESLint (CI hard gate) |
+| `npm test` | Vitest |
+| `npm run db:generate` | Generate Drizzle migration from `db/schema.ts` |
+| `npm run db:migrate` | Apply versioned migrations (`scripts/db-migrate.mjs`) |
+| `npm run db:seed` | Local demo user + sample data |
+
+## Deploy
+
+See [HOSTING.md](./HOSTING.md) and [DEPLOY.md](./DEPLOY.md) for Vercel + Supabase setup, Preview env parity, and the safe migration workflow (no `push --force` at boot).

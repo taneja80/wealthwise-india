@@ -266,7 +266,7 @@ Standard deduction: ₹50,000 | Section 87A rebate: income ≤ ₹5L
 npm install
 
 # Set up database
-npm run db:push
+npm run db:migrate
 
 # Start development server
 npm run dev

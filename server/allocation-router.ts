@@ -23,7 +23,8 @@ const assetClassReturns: Record<string, number> = {
 const isAssetClass = (value: string): value is AssetClass => assetClassValues.includes(value as AssetClass);
 const isRiskLevel = (value: string): value is RiskLevel => riskLevels.includes(value as RiskLevel);
 
-function getAllocationForGoal(
+/** Pure allocator used by generate + unit tests. */
+export function getAllocationForGoal(
   category: string,
   timelineYears: number,
   priority: string,
