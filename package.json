@@ -19,7 +19,7 @@
     "db:start": "node scripts/dev-db.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "dependencies": {
     "@hono/node-server": "^2.0.1",
