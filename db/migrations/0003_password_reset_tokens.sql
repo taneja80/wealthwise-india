@@ -9,3 +9,7 @@ CREATE TABLE "password_reset_tokens" (
 );
 --> statement-breakpoint
 CREATE INDEX "password_reset_tokens_userId_idx" ON "password_reset_tokens" USING btree ("userId");
+--> statement-breakpoint
+ALTER TABLE "password_reset_tokens" ENABLE ROW LEVEL SECURITY;
+--> statement-breakpoint
+REVOKE ALL ON TABLE "password_reset_tokens" FROM anon, authenticated;
