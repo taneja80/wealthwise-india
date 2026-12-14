@@ -1,9 +1,14 @@
 import { z } from "zod";
 import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { investmentAllocations, goals } from "@db/schema";
+import { investmentAllocations, goals, assetHoldings } from "@db/schema";
 import { eq, and } from "drizzle-orm";
 import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
+import {
+  compareTargetVsActual,
+  mfSearchPathForClass,
+  MF_SEARCH_HINTS,
+} from "./lib/portfolio-gaps";
 
 const assetClassValues = ["equity", "debt", "gold", "real_estate", "liquid", "international"] as const;
 const riskLevels = ["conservative", "moderate", "aggressive"] as const;
@@ -209,4 +214,66 @@ export const allocationRouter = createRouter({
         ),
       });
     }),
+
+  /**
+   * Goal-based target mix vs current holdings — actionable allocation gaps.
+   */
+  compareToHoldings: authedQuery.query(async ({ ctx }) => {
+    const db = getDb();
+    const [allocs, holdings] = await Promise.all([
+      db.query.investmentAllocations.findMany({
+        where: eq(investmentAllocations.userId, ctx.user.id),
+      }),
+      db.query.assetHoldings.findMany({
+        where: eq(assetHoldings.userId, ctx.user.id),
+      }),
+    ]);
+
+    const comparison = compareTargetVsActual(
+      allocs.map((a) => ({
+        assetClass: a.assetClass,
+        recommendedAmount: Number(a.recommendedAmount),
+      })),
+      holdings.map((h) => ({
+        assetClass: h.assetClass,
+        currentValue: Number(h.currentValue),
+      })),
+    );
+
+    if (!comparison) {
+      return {
+        ready: false as const,
+        reason:
+          allocs.length === 0
+            ? ("no_targets" as const)
+            : holdings.length === 0
+              ? ("no_holdings" as const)
+              : ("no_value" as const),
+        comparison: null,
+        actions: [],
+      };
+    }
+
+    const actions = comparison.gaps.map((gap) => {
+      const hint = MF_SEARCH_HINTS[gap.assetClass];
+      return {
+        ...gap,
+        mfSearchPath:
+          gap.action === "increase" ? mfSearchPathForClass(gap.assetClass) : null,
+        mfHintLabel: hint?.label ?? null,
+        holdingsPath: "/assets",
+        primaryCta:
+          gap.action === "increase"
+            ? ("search_funds" as const)
+            : ("review_holdings" as const),
+      };
+    });
+
+    return {
+      ready: true as const,
+      reason: null,
+      comparison,
+      actions,
+    };
+  }),
 });

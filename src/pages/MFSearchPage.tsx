@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { Link, useSearchParams } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { PortfolioJourney } from "@/components/PortfolioJourney";
 import { motion } from "framer-motion";
 import {
   Search,
@@ -24,6 +26,8 @@ import {
   Plus,
   Check,
   GitCompareArrows,
+  PieChart,
+  ArrowRight,
 } from "lucide-react";
 import {
   AreaChart,
@@ -67,16 +71,40 @@ function ReturnBadge({ value }: { value: number | null }) {
   );
 }
 
+const gapClassLabels: Record<string, string> = {
+  equity: "Equity / Mutual Funds",
+  debt: "Debt / Bond funds",
+  gold: "Gold funds",
+  liquid: "Liquid funds",
+  international: "International equity",
+  real_estate: "REITs / real estate",
+};
+
 export default function MFSearchPage() {
   useAuth({ redirectOnUnauthenticated: true });
-  const [query, setQuery] = useState("");
+  const [searchParams] = useSearchParams();
+  const qFromUrl = searchParams.get("q") ?? "";
+  const gapClass = searchParams.get("class");
+  const deepLinkKey = `${gapClass ?? ""}|${qFromUrl}`;
+
+  const [query, setQuery] = useState(qFromUrl);
+  const [activeDeepLink, setActiveDeepLink] = useState(deepLinkKey);
   const [selectedScheme, setSelectedScheme] = useState<string | null>(null);
   const [addedCodes, setAddedCodes] = useState<Set<string>>(new Set());
   const [compareCodes, setCompareCodes] = useState<string[]>([]);
   const [showCompare, setShowCompare] = useState(false);
 
+  // Sync draft search when Align deep-links with a new ?q= / ?class=
+  if (deepLinkKey !== activeDeepLink) {
+    setActiveDeepLink(deepLinkKey);
+    setQuery(qFromUrl);
+  }
+
   const debouncedQuery = useDebounce(query.trim(), 300);
   const searchTerm = debouncedQuery.length >= 2 ? debouncedQuery : "";
+
+  const { data: holdings } = trpc.asset.listHoldings.useQuery();
+  const hasHoldings = (holdings?.length ?? 0) > 0;
 
   const { data: results, isFetching } = trpc.mf.search.useQuery(
     { query: searchTerm, limit: 50 },
@@ -110,22 +138,62 @@ export default function MFSearchPage() {
       toast.success(`${variables.instrument} added to portfolio`);
       setAddedCodes((prev) => new Set(prev).add(variables.schemeCode!));
       utils.asset.listHoldings.invalidate();
+      utils.allocation.compareToHoldings.invalidate();
     },
     onError: (err) => toast.error(err.message),
   });
+
+  const resolveAssetClass = ():
+    | "equity"
+    | "debt"
+    | "gold"
+    | "liquid"
+    | "international"
+    | "real_estate" => {
+    if (
+      gapClass === "debt" ||
+      gapClass === "gold" ||
+      gapClass === "liquid" ||
+      gapClass === "international" ||
+      gapClass === "real_estate" ||
+      gapClass === "equity"
+    ) {
+      return gapClass;
+    }
+    const cat = (detail?.schemeCategory ?? "").toLowerCase();
+    if (cat.includes("debt") || cat.includes("bond") || cat.includes("gilt")) return "debt";
+    if (cat.includes("gold")) return "gold";
+    if (cat.includes("liquid") || cat.includes("overnight") || cat.includes("money market")) {
+      return "liquid";
+    }
+    if (cat.includes("international") || cat.includes("global") || cat.includes("us ")) {
+      return "international";
+    }
+    if (cat.includes("reit") || cat.includes("real estate")) return "real_estate";
+    return "equity";
+  };
 
   const handleAddToPortfolio = () => {
     if (!detail) return;
     const nav = Number(detail.latestNav);
     if (!Number.isFinite(nav)) return;
+    const assetClass = resolveAssetClass();
+    const taxTreatment =
+      assetClass === "equity" || assetClass === "international"
+        ? "equity_ltcg"
+        : assetClass === "gold"
+          ? "gold_ltcg"
+          : assetClass === "real_estate"
+            ? "real_estate_ltcg"
+            : "debt_interest";
     addHoldingMutation.mutate({
-      assetClass: "equity",
+      assetClass,
       instrument: detail.schemeName,
       currentValue: 0,
       monthlySip: 0,
       expectedReturn: detail.performance["1Y"] ?? 10,
       riskScore: 5,
-      taxTreatment: "equity_ltcg",
+      taxTreatment,
       schemeCode: detail.schemeCode,
     });
   };
@@ -154,9 +222,33 @@ export default function MFSearchPage() {
           Mutual Fund Search
         </h1>
         <p className="text-muted-foreground mt-1">
-          Search 10,000+ mutual fund schemes from AMFI with live NAV data
+          Search AMFI schemes, add them to Holdings, then re-check allocation gaps
         </p>
       </motion.div>
+
+      <PortfolioJourney active="funds" hasHoldings={hasHoldings} />
+
+      {gapClass && (
+        <Card className="border-[#d4a843]/30 bg-gradient-to-r from-[#d4a843]/8 to-transparent">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-[#0f1a2e] flex items-center gap-2">
+                <PieChart className="w-4 h-4 text-[#d4a843]" />
+                Filling gap: {gapClassLabels[gapClass] ?? gapClass}
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">
+                Search is seeded for this underweight class. Add a fund, then return to Align to verify.
+              </p>
+            </div>
+            <Button variant="outline" size="sm" asChild className="shrink-0">
+              <Link to="/allocation">
+                Back to Align
+                <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Search bar */}
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>

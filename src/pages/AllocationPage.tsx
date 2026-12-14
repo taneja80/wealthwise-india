@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,8 +10,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { PortfolioJourney } from "@/components/PortfolioJourney";
+import { PortfolioGapsCard } from "@/components/PortfolioGapsCard";
 import { motion } from "framer-motion";
-import { RefreshCw, Target, TrendingUp, AlertCircle, Info, ArrowUpRight, ArrowDownRight } from "lucide-react";
+import { RefreshCw, Target, TrendingUp, AlertCircle, Info, Upload } from "lucide-react";
 import { PieChart as RePieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { formatCurrency } from "@/lib/format";
 
@@ -100,6 +103,7 @@ export default function AllocationPage() {
   const generateMutation = trpc.allocation.generate.useMutation({
     onSuccess: () => {
       void utils.allocation.get.invalidate();
+      void utils.allocation.compareToHoldings.invalidate();
     },
   });
   const generateAllocations = generateMutation.mutate;
@@ -109,6 +113,10 @@ export default function AllocationPage() {
   });
 
   const { data: holdings } = trpc.asset.listHoldings.useQuery(undefined, {
+    enabled: !!user,
+  });
+
+  const { data: gapReport } = trpc.allocation.compareToHoldings.useQuery(undefined, {
     enabled: !!user,
   });
 
@@ -145,43 +153,22 @@ export default function AllocationPage() {
     return acc;
   }, [] as Array<{ assetClass: string; recommendedAmount: number; allocationPercent: number; expectedReturn: number }>);
 
-  // Build current vs recommended comparison data (weighted by rupee recommendedAmount)
-  const comparisonData = (() => {
-    if (aggregated.length === 0 || !holdings || holdings.length === 0) return null;
-    const totalRecommendedAmount = aggregated.reduce((s, a) => s + a.recommendedAmount, 0);
-    const totalHoldingValue = holdings.reduce((s, h) => s + Number(h.currentValue), 0);
-    if (totalHoldingValue === 0) return null;
-
-    const currentByClass: Record<string, number> = {};
-    for (const h of holdings) {
-      currentByClass[h.assetClass] = (currentByClass[h.assetClass] ?? 0) + Number(h.currentValue);
-    }
-
-    const allClasses = [...new Set([...aggregated.map((a) => a.assetClass), ...Object.keys(currentByClass)])];
-    return allClasses.map((cls) => {
-      const recItem = aggregated.find((a) => a.assetClass === cls);
-      const recommendedPct =
-        recItem && totalRecommendedAmount > 0 ? (recItem.recommendedAmount / totalRecommendedAmount) * 100 : 0;
-      const currentPct = totalHoldingValue > 0 ? ((currentByClass[cls] ?? 0) / totalHoldingValue) * 100 : 0;
-      const diff = currentPct - recommendedPct;
-      const amountToMove = Math.round(Math.abs(diff / 100) * totalHoldingValue);
-      return {
-        name: (assetClassLabels[cls] ?? cls).replace(" / ", "\n"),
-        shortName: cls.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-        current: Math.round(currentPct),
-        recommended: Math.round(recommendedPct),
-        diff: Math.round(diff),
-        amountToMove,
-        action: diff > 3 ? "decrease" as const : diff < -3 ? "increase" as const : "ok" as const,
-      };
-    });
-  })();
+  const comparisonData =
+    gapReport?.ready && gapReport.comparison
+      ? gapReport.comparison.rows.map((row) => ({
+          shortName: row.assetClass.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+          current: row.actualPct,
+          recommended: row.targetPct,
+        }))
+      : null;
 
   const pieData = aggregated.map((a) => ({
     name: assetClassLabels[a.assetClass] ?? a.assetClass,
     value: a.recommendedAmount,
     percent: a.allocationPercent,
   }));
+
+  const hasHoldings = (holdings?.length ?? 0) > 0;
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -192,27 +179,49 @@ export default function AllocationPage() {
           className="flex items-center justify-between"
         >
           <div>
-            <h1 className="text-2xl font-bold text-[#0f1a2e]">Investment Allocation</h1>
+            <h1 className="text-2xl font-bold text-[#0f1a2e]">Allocation</h1>
             <p className="text-muted-foreground mt-1">
-              Asset class recommendations tailored to your goals and time horizons
+              Goal-based target mix vs your actual holdings — with clear gaps to close
             </p>
           </div>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                onClick={handleRefresh}
-                disabled={generateMutation.isPending}
-              >
-                <RefreshCw className={`w-4 h-4 mr-2 ${generateMutation.isPending ? "animate-spin" : ""}`} />
-                Recalculate
+          <div className="flex flex-wrap gap-2">
+            {!hasHoldings && (
+              <Button variant="outline" asChild>
+                <Link to="/import">
+                  <Upload className="w-4 h-4 mr-2" />
+                  Import holdings
+                </Link>
               </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" className="text-xs">
-              <p>Regenerate allocations based on your latest goals and profile</p>
-            </TooltipContent>
-          </Tooltip>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  onClick={handleRefresh}
+                  disabled={generateMutation.isPending}
+                >
+                  <RefreshCw className={`w-4 h-4 mr-2 ${generateMutation.isPending ? "animate-spin" : ""}`} />
+                  Recalculate
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs">
+                <p>Regenerate allocations based on your latest goals and profile</p>
+              </TooltipContent>
+            </Tooltip>
+          </div>
         </motion.div>
+
+        <PortfolioJourney active="align" hasHoldings={hasHoldings} />
+
+        {gapReport && (
+          <PortfolioGapsCard
+            ready={gapReport.ready}
+            reason={gapReport.reason}
+            actions={gapReport.actions}
+            totalAbsDiffPct={gapReport.comparison?.totalAbsDiffPct}
+            variant="full"
+          />
+        )}
 
         {allocations.length === 0 && (
           <Card className="border-dashed border-2">
@@ -355,7 +364,7 @@ export default function AllocationPage() {
               </motion.div>
             </div>
 
-            {/* Current vs Recommended Comparison */}
+            {/* Current vs Recommended chart */}
             {comparisonData && comparisonData.length > 0 && (
               <motion.div
                 initial={{ opacity: 0, y: 10 }}
@@ -367,17 +376,17 @@ export default function AllocationPage() {
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <CardTitle className="text-lg cursor-help flex items-center gap-2">
-                          Current vs Recommended
+                          Actual vs Target
                           <Info className="w-3.5 h-3.5 text-muted-foreground/40" />
                         </CardTitle>
                       </TooltipTrigger>
                       <TooltipContent side="top" className="max-w-xs text-xs">
-                        <p>Compare your actual portfolio allocation against the recommended allocation. Bars show percentage of total portfolio per asset class.</p>
+                        <p>Actual = your holdings mix. Target = goal-weighted recommended mix. Close gaps with the actions above.</p>
                       </TooltipContent>
                     </Tooltip>
                   </CardHeader>
                   <CardContent>
-                    <div className="h-64 mb-4">
+                    <div className="h-64">
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={comparisonData} barGap={2}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
@@ -387,49 +396,14 @@ export default function AllocationPage() {
                             formatter={(value: string | number | readonly (string | number)[] | undefined, name: string | number | undefined) => {
                               const nextValue = Array.isArray(value) ? value[0] : value;
                               const numeric = typeof nextValue === "number" ? nextValue : Number(nextValue ?? 0);
-                              const label = name === "current" ? "Current" : "Recommended";
+                              const label = name === "current" ? "Actual" : "Target";
                               return [`${numeric}%`, label];
                             }}
                           />
-                          <Bar dataKey="current" name="Current" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                          <Bar dataKey="recommended" name="Recommended" fill="#d4a843" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="current" name="Actual" fill="#1a2744" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="recommended" name="Target" fill="#d4a843" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
-                    </div>
-
-                    {/* Rebalancing action items */}
-                    <div className="space-y-2">
-                      <p className="text-sm font-medium text-[#0f1a2e]">Rebalancing Actions</p>
-                      {comparisonData.filter((d) => d.action !== "ok").length === 0 ? (
-                        <p className="text-sm text-emerald-600 flex items-center gap-1">
-                          <TrendingUp className="w-4 h-4" /> Your portfolio is well-balanced!
-                        </p>
-                      ) : (
-                        comparisonData
-                          .filter((d) => d.action !== "ok")
-                          .map((d) => (
-                            <div
-                              key={d.shortName}
-                              className={`flex items-center justify-between p-2.5 rounded-lg text-sm ${
-                                d.action === "increase"
-                                  ? "bg-emerald-50 text-emerald-700"
-                                  : "bg-amber-50 text-amber-700"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2">
-                                {d.action === "increase" ? (
-                                  <ArrowUpRight className="w-4 h-4" />
-                                ) : (
-                                  <ArrowDownRight className="w-4 h-4" />
-                                )}
-                                <span className="font-medium">{d.shortName}</span>
-                              </div>
-                              <span>
-                                {d.action === "increase" ? "Increase" : "Decrease"} by ~{formatCurrency(d.amountToMove)} ({Math.abs(d.diff)}%)
-                              </span>
-                            </div>
-                          ))
-                      )}
                     </div>
                   </CardContent>
                 </Card>

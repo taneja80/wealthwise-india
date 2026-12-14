@@ -1,16 +1,38 @@
 import { Link } from "react-router";
-import { CheckCircle2, Upload, Landmark } from "lucide-react";
+import { CheckCircle2, Upload, Landmark, PieChart, BarChart3 } from "lucide-react";
 import { portfolioSteps, type PortfolioStepId } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 type PortfolioJourneyProps = {
   active: PortfolioStepId;
   hasHoldings?: boolean;
+  hasGaps?: boolean;
   className?: string;
 };
 
+const stepIcons: Record<PortfolioStepId, typeof Upload> = {
+  import: Upload,
+  holdings: Landmark,
+  align: PieChart,
+  funds: BarChart3,
+};
+
+function isStepDone(
+  stepId: PortfolioStepId,
+  active: PortfolioStepId,
+  hasHoldings: boolean,
+): boolean {
+  const order: PortfolioStepId[] = ["import", "holdings", "align", "funds"];
+  const activeIdx = order.indexOf(active);
+  const stepIdx = order.indexOf(stepId);
+  if (stepId === "import") return hasHoldings;
+  if (stepId === "holdings") return hasHoldings && activeIdx > stepIdx;
+  if (stepId === "align") return hasHoldings && activeIdx > stepIdx;
+  return false;
+}
+
 /**
- * Compact Import → Holdings path indicator shared by portfolio pages.
+ * Compact Import → Holdings → Align → Funds path indicator.
  */
 export function PortfolioJourney({
   active,
@@ -30,16 +52,16 @@ export function PortfolioJourney({
       <ol className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-0">
         {portfolioSteps.map((step, index) => {
           const isActive = step.id === active;
-          const isDone = step.id === "import" && hasHoldings;
-          const Icon = step.id === "import" ? Upload : Landmark;
+          const isDone = isStepDone(step.id, active, hasHoldings);
+          const Icon = stepIcons[step.id];
 
           return (
             <li key={step.id} className="flex items-center flex-1 min-w-0">
               {index > 0 && (
                 <div
                   className={cn(
-                    "hidden sm:block h-px w-6 mx-2 shrink-0",
-                    hasHoldings || active === "holdings" ? "bg-[#d4a843]/50" : "bg-border",
+                    "hidden sm:block h-px w-4 mx-1.5 shrink-0",
+                    hasHoldings || index <= 1 ? "bg-[#d4a843]/50" : "bg-border",
                   )}
                   aria-hidden
                 />
@@ -47,7 +69,7 @@ export function PortfolioJourney({
               <Link
                 to={step.path}
                 className={cn(
-                  "flex items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors min-w-0 flex-1",
+                  "flex items-center gap-2 rounded-lg px-2 py-2 transition-colors min-w-0 flex-1",
                   isActive
                     ? "bg-white/80 shadow-sm ring-1 ring-[#d4a843]/25"
                     : "hover:bg-white/50",
@@ -55,7 +77,7 @@ export function PortfolioJourney({
               >
                 <span
                   className={cn(
-                    "w-8 h-8 rounded-lg flex items-center justify-center shrink-0",
+                    "w-7 h-7 rounded-lg flex items-center justify-center shrink-0",
                     isActive
                       ? "bg-[#1a2744] text-[#d4a843]"
                       : isDone
@@ -64,9 +86,9 @@ export function PortfolioJourney({
                   )}
                 >
                   {isDone && !isActive ? (
-                    <CheckCircle2 className="w-4 h-4" />
+                    <CheckCircle2 className="w-3.5 h-3.5" />
                   ) : (
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-3.5 h-3.5" />
                   )}
                 </span>
                 <span className="min-w-0">
