@@ -2,6 +2,7 @@ import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { cashFlowProjections, goals, financialProfiles, userProfiles, retirementModels } from "@db/schema";
 import { eq } from "drizzle-orm";
+import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
 
 export function calculateCashFlows(
   age: number,
@@ -21,6 +22,7 @@ export function calculateCashFlows(
   };
   const inflation = inflationRates[inflationScenario] ?? 0.06;
   const incomeGrowth = 0.05;
+  const defaultGrowthRate = 0.07;
   const projections = [];
   let currentNetWorth = totalAssets - totalLiabilities;
   const currentIncome = monthlyIncome * 12;
@@ -37,6 +39,7 @@ export function calculateCashFlows(
     }
 
     let totalGoalContribution = 0;
+    let weightedReturnSum = 0;
     const goalContributions: Record<string, number> = {};
 
     for (const goal of goalList) {
@@ -46,12 +49,26 @@ export function calculateCashFlows(
         // Key by goal id: names are user-entered and not unique, so
         // same-named goals would silently overwrite each other.
         goalContributions[String(goal.id)] = contribution;
+        const rate = Number.isFinite(goal.expectedReturn) ? goal.expectedReturn / 100 : defaultGrowthRate;
+        weightedReturnSum += contribution * rate;
       }
     }
 
-    const savings = yearlyIncome - yearlyExpenses - totalGoalContribution;
-    const investments = totalGoalContribution + (savings > 0 ? savings * 0.7 : 0);
-    const netWorthGrowth = currentNetWorth * 0.07 + investments;
+    // Available cash before goal SIPs. Goal funding and additional investments
+    // cannot invent money beyond this surplus.
+    const available = yearlyIncome - yearlyExpenses;
+    const fundedGoalContribution = Math.min(totalGoalContribution, Math.max(0, available));
+    const leftoverAfterGoals = Math.max(0, available - fundedGoalContribution);
+    const additionalInvestments = leftoverAfterGoals * 0.7;
+    const investments = fundedGoalContribution + additionalInvestments;
+    // Keep reporting the full planned goal load so negative savings shows a SIP shortfall.
+    const savings = available - totalGoalContribution;
+
+    const growthRate =
+      fundedGoalContribution > 0
+        ? weightedReturnSum / totalGoalContribution
+        : defaultGrowthRate;
+    const netWorthGrowth = currentNetWorth * growthRate + investments;
     currentNetWorth += netWorthGrowth;
 
     projections.push({
@@ -70,7 +87,13 @@ export function calculateCashFlows(
 }
 
 export const cashFlowRouter = createRouter({
-  generate: authedQuery.query(async ({ ctx }) => {
+  /**
+   * Regenerate and persist cash-flow projections.
+   * Must be a mutation: this deletes and rewrites rows (never a GET/query).
+   */
+  generate: authedQuery.mutation(async ({ ctx }) => {
+    enforceRateLimit(ctx, "cashflow:generate", RateLimits.mutation);
+
     const db = getDb();
     const profile = await db.query.financialProfiles.findFirst({
       where: eq(financialProfiles.userId, ctx.user.id),

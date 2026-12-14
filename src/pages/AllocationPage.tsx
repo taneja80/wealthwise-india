@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +13,39 @@ import { motion } from "framer-motion";
 import { RefreshCw, Target, TrendingUp, AlertCircle, Info, ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { PieChart as RePieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { formatCurrency } from "@/lib/format";
+
+type AllocationRow = {
+  id: number;
+  goalId: number | null;
+  goalName: string;
+  assetClass: string;
+  allocationPercent: number;
+  recommendedAmount: number;
+  expectedReturn: number;
+  riskLevel: string;
+};
+
+function toAllocationRow(a: {
+  id: number;
+  goalId: number | null;
+  goalName: string;
+  assetClass: string;
+  allocationPercent: number | string;
+  recommendedAmount: number | string;
+  expectedReturn: number | string;
+  riskLevel: string | null;
+}): AllocationRow {
+  return {
+    id: a.id,
+    goalId: a.goalId,
+    goalName: a.goalName,
+    assetClass: a.assetClass,
+    allocationPercent: Number(a.allocationPercent),
+    recommendedAmount: Number(a.recommendedAmount),
+    expectedReturn: Number(a.expectedReturn),
+    riskLevel: a.riskLevel ?? "moderate",
+  };
+}
 
 const COLORS = ["#1a2744", "#d4a843", "#10b981", "#8b5cf6", "#f59e0b", "#3b82f6"];
 
@@ -57,10 +91,18 @@ const riskLabels: Record<string, { label: string; color: string; bg: string; too
 export default function AllocationPage() {
   const { user } = useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const autoGenerateAttempted = useRef(false);
 
-  const { data: allocations, refetch } = trpc.allocation.generate.useQuery(undefined, {
+  const { data: storedAllocations, isLoading } = trpc.allocation.get.useQuery(undefined, {
     enabled: !!user,
   });
+
+  const generateMutation = trpc.allocation.generate.useMutation({
+    onSuccess: () => {
+      void utils.allocation.get.invalidate();
+    },
+  });
+  const generateAllocations = generateMutation.mutate;
 
   const { data: goals } = trpc.goals.list.useQuery(undefined, {
     enabled: !!user,
@@ -70,12 +112,24 @@ export default function AllocationPage() {
     enabled: !!user,
   });
 
+  useEffect(() => {
+    if (!user || isLoading || autoGenerateAttempted.current) return;
+    if (storedAllocations && storedAllocations.length === 0) {
+      autoGenerateAttempted.current = true;
+      generateAllocations();
+    }
+  }, [user, isLoading, storedAllocations, generateAllocations]);
+
+  const allocations: AllocationRow[] =
+    generateMutation.data?.map(toAllocationRow) ??
+    storedAllocations?.map(toAllocationRow) ??
+    [];
+
   const handleRefresh = () => {
-    utils.allocation.generate.invalidate();
-    refetch();
+    generateMutation.mutate();
   };
 
-  const aggregated = allocations?.reduce((acc, curr) => {
+  const aggregated = allocations.reduce((acc, curr) => {
     const existing = acc.find((a) => a.assetClass === curr.assetClass);
     if (existing) {
       existing.recommendedAmount += curr.recommendedAmount;
@@ -93,7 +147,7 @@ export default function AllocationPage() {
 
   // Build current vs recommended comparison data (weighted by rupee recommendedAmount)
   const comparisonData = (() => {
-    if (!aggregated || aggregated.length === 0 || !holdings || holdings.length === 0) return null;
+    if (aggregated.length === 0 || !holdings || holdings.length === 0) return null;
     const totalRecommendedAmount = aggregated.reduce((s, a) => s + a.recommendedAmount, 0);
     const totalHoldingValue = holdings.reduce((s, h) => s + Number(h.currentValue), 0);
     if (totalHoldingValue === 0) return null;
@@ -123,11 +177,11 @@ export default function AllocationPage() {
     });
   })();
 
-  const pieData = aggregated?.map((a) => ({
+  const pieData = aggregated.map((a) => ({
     name: assetClassLabels[a.assetClass] ?? a.assetClass,
     value: a.recommendedAmount,
     percent: a.allocationPercent,
-  })) ?? [];
+  }));
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -145,8 +199,12 @@ export default function AllocationPage() {
           </div>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="outline" onClick={handleRefresh}>
-                <RefreshCw className="w-4 h-4 mr-2" />
+              <Button
+                variant="outline"
+                onClick={handleRefresh}
+                disabled={generateMutation.isPending}
+              >
+                <RefreshCw className={`w-4 h-4 mr-2 ${generateMutation.isPending ? "animate-spin" : ""}`} />
                 Recalculate
               </Button>
             </TooltipTrigger>
@@ -156,7 +214,7 @@ export default function AllocationPage() {
           </Tooltip>
         </motion.div>
 
-        {(!allocations || allocations.length === 0) && (
+        {allocations.length === 0 && (
           <Card className="border-dashed border-2">
             <CardContent className="p-8 text-center">
               <AlertCircle className="w-8 h-8 text-[#d4a843] mx-auto mb-3" />
@@ -168,7 +226,7 @@ export default function AllocationPage() {
           </Card>
         )}
 
-        {allocations && allocations.length > 0 && (
+        {allocations.length > 0 && (
           <>
             {/* Overall Allocation Pie Chart */}
             <div className="grid lg:grid-cols-2 gap-6">

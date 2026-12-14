@@ -7,12 +7,14 @@ import type { TrpcContext } from "../context";
 describe("rate-limit", () => {
   let enforceRateLimit: typeof import("./rate-limit").enforceRateLimit;
   let RateLimits: typeof import("./rate-limit").RateLimits;
+  let getClientIp: typeof import("./rate-limit").getClientIp;
 
   beforeEach(async () => {
     vi.resetModules();
     const mod = await import("./rate-limit");
     enforceRateLimit = mod.enforceRateLimit;
     RateLimits = mod.RateLimits;
+    getClientIp = mod.getClientIp;
   });
 
   afterEach(() => {
@@ -116,5 +118,42 @@ describe("rate-limit", () => {
       expect(e).toBeInstanceOf(TRPCError);
       expect((e as TRPCError).code).toBe("TOO_MANY_REQUESTS");
     }
+  });
+
+  it("getClientIp uses the right-most X-Forwarded-For hop", () => {
+    const headers = new Headers({
+      "x-forwarded-for": "9.9.9.9, 8.8.8.8, 1.2.3.4",
+    });
+    expect(getClientIp(headers)).toBe("1.2.3.4");
+  });
+
+  it("getClientIp ignores spoofed left-most hops for rate-limit keys", () => {
+    const config = { maxRequests: 1, windowMs: 60000 };
+
+    const spoofed = {
+      user: undefined,
+      req: new Request("https://example.com", {
+        headers: new Headers({ "x-forwarded-for": "9.9.9.9, 1.2.3.4" }),
+      }),
+      resHeaders: new Headers(),
+    } satisfies TrpcContext;
+
+    const sameClientDifferentSpoof = {
+      user: undefined,
+      req: new Request("https://example.com", {
+        headers: new Headers({ "x-forwarded-for": "8.8.8.8, 1.2.3.4" }),
+      }),
+      resHeaders: new Headers(),
+    } satisfies TrpcContext;
+
+    enforceRateLimit(spoofed, "xff-test", config);
+    expect(() => enforceRateLimit(sameClientDifferentSpoof, "xff-test", config)).toThrowError(
+      /too many requests/i,
+    );
+  });
+
+  it("getClientIp falls back to X-Real-IP", () => {
+    const headers = new Headers({ "x-real-ip": "10.0.0.5" });
+    expect(getClientIp(headers)).toBe("10.0.0.5");
   });
 });

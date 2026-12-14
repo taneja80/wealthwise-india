@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -49,29 +50,54 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 export default function CashFlowPage() {
   const { user } = useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const autoGenerateAttempted = useRef(false);
 
-  const { data: projections, refetch } = trpc.cashFlow.generate.useQuery(undefined, {
+  const { data: storedProjections, isLoading } = trpc.cashFlow.get.useQuery(undefined, {
     enabled: !!user,
   });
 
-  const { data: storedProjections } = trpc.cashFlow.get.useQuery(undefined, {
-    enabled: !!user,
+  const generateMutation = trpc.cashFlow.generate.useMutation({
+    onSuccess: () => {
+      void utils.cashFlow.get.invalidate();
+    },
   });
+  const generateCashFlow = generateMutation.mutate;
 
-  const displayData = projections ?? storedProjections?.map(p => ({
-    year: p.year,
-    age: p.age,
-    income: Number(p.income),
-    expenses: Number(p.expenses),
-    savings: Number(p.savings),
-    investments: Number(p.investments),
-    netWorth: Number(p.netWorth),
-    goalContributions: p.goalContributions,
-  })) ?? [];
+  // One-shot auto-generate when nothing is stored yet (replaces the old
+  // side-effecting useQuery on generate).
+  useEffect(() => {
+    if (!user || isLoading || autoGenerateAttempted.current) return;
+    if (storedProjections && storedProjections.length === 0) {
+      autoGenerateAttempted.current = true;
+      generateCashFlow();
+    }
+  }, [user, isLoading, storedProjections, generateCashFlow]);
+
+  const displayData =
+    generateMutation.data?.map((p) => ({
+      year: p.year,
+      age: p.age,
+      income: p.income,
+      expenses: p.expenses,
+      savings: p.savings,
+      investments: p.investments,
+      netWorth: p.netWorth,
+      goalContributions: p.goalContributions,
+    })) ??
+    storedProjections?.map((p) => ({
+      year: p.year,
+      age: p.age,
+      income: Number(p.income),
+      expenses: Number(p.expenses),
+      savings: Number(p.savings),
+      investments: Number(p.investments),
+      netWorth: Number(p.netWorth),
+      goalContributions: p.goalContributions,
+    })) ??
+    [];
 
   const handleRefresh = () => {
-    utils.cashFlow.generate.invalidate();
-    refetch();
+    generateMutation.mutate();
   };
 
   const chartData = displayData.map((d) => ({
@@ -103,8 +129,12 @@ export default function CashFlowPage() {
           </div>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="outline" onClick={handleRefresh}>
-                <RefreshCw className="w-4 h-4 mr-2" />
+              <Button
+                variant="outline"
+                onClick={handleRefresh}
+                disabled={generateMutation.isPending}
+              >
+                <RefreshCw className={`w-4 h-4 mr-2 ${generateMutation.isPending ? "animate-spin" : ""}`} />
                 Refresh
               </Button>
             </TooltipTrigger>

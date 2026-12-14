@@ -91,4 +91,78 @@ describe("calculateCashFlows goal contributions", () => {
 
     expect(projections[0].goalContributions).toEqual({});
   });
+
+  it("does not invent investment cash when goal SIPs exceed surplus", () => {
+    // Annual income 1.2M, expenses 1.0M → available 0.2M
+    // Goals ask for 0.6M/year → shortfall; investments must cap at available.
+    const goalList = [
+      makeGoal({ id: 1, monthlyContribution: 50_000 }), // 600k/year
+    ];
+
+    const projections = calculateCashFlows(
+      30,
+      100_000,
+      83_333.333333, // ~1M/year expenses
+      500_000,
+      0,
+      1,
+      "moderate",
+      goalList,
+      60,
+    );
+
+    const year1 = projections[0];
+    const available = year1.income - year1.expenses;
+    expect(year1.savings).toBeLessThan(0);
+    expect(year1.investments).toBeLessThanOrEqual(available);
+    expect(year1.investments).toBeGreaterThan(0);
+    // Planned goal contribution is still recorded for shortfall visibility
+    expect(year1.goalContributions["1"]).toBe(600_000);
+  });
+
+  it("invests nothing when expenses already exceed income", () => {
+    const goalList = [makeGoal({ id: 1, monthlyContribution: 10_000 })];
+
+    const projections = calculateCashFlows(
+      30,
+      50_000, // 600k income
+      80_000, // 960k expenses
+      100_000,
+      0,
+      1,
+      "moderate",
+      goalList,
+      60,
+    );
+
+    expect(projections[0].investments).toBe(0);
+    expect(projections[0].savings).toBeLessThan(0);
+  });
+
+  it("uses contribution-weighted expected returns for net-worth growth", () => {
+    const lowReturn = calculateCashFlows(
+      30,
+      200_000,
+      50_000,
+      1_000_000,
+      0,
+      1,
+      "moderate",
+      [makeGoal({ id: 1, monthlyContribution: 20_000, expectedReturn: 4 })],
+      60,
+    );
+    const highReturn = calculateCashFlows(
+      30,
+      200_000,
+      50_000,
+      1_000_000,
+      0,
+      1,
+      "moderate",
+      [makeGoal({ id: 1, monthlyContribution: 20_000, expectedReturn: 12 })],
+      60,
+    );
+
+    expect(highReturn[0].netWorth).toBeGreaterThan(lowReturn[0].netWorth);
+  });
 });
