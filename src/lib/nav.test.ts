@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   flatNavItems,
   navGroups,
+  planSteps,
   portfolioSteps,
   setupSteps,
   taxSteps,
@@ -73,6 +74,19 @@ describe("setup and portfolio steps", () => {
       "deductions",
       "compare",
       "act",
+    ]);
+  });
+
+  it("orders plan journey: goals → cash-flow → retirement", () => {
+    expect(planSteps.map((s) => s.id)).toEqual([
+      "goals",
+      "cash-flow",
+      "retirement",
+    ]);
+    expect(planSteps.map((s) => s.path)).toEqual([
+      "/goals",
+      "/cash-flow",
+      "/retirement",
     ]);
   });
 });

@@ -23,10 +23,11 @@ A comprehensive personal finance and investment management app built for Indian 
 
 ## Getting Started
 
-1. **Sign Up / Log In** — Create an account using email/password or OAuth.
-2. **Set Up Profile** — Enter your age, income, expenses, family status, and risk tolerance.
-3. **Add Assets** — Enter your holdings (equity, debt, gold, real estate, liquid, international).
+1. **Sign Up / Log In** — Create an account with **email and password** (minimum 8 characters with upper, lower, digit, and special character). Social/OAuth sign-in is **not** available yet — see `docs/oauth-plan.md` for the planned path.
+2. **Forgot password?** — On the login page, request a **password-reset email** (Resend). Links expire; the app never confirms whether an email is registered.
+3. **Set Up Profile** — Age, profession, family status, then Financial Profile (income, expenses, assets, inflation scenario).
 4. **Create Goals** — Define what you're saving for with timelines and target amounts.
+5. **Import holdings (optional)** — Follow Import → Holdings → Allocation → MF Search for portfolio setup.
 
 Once set up, your Dashboard will show a real-time financial health score and personalized insights.
 
@@ -119,30 +120,35 @@ The app tracks whether you're **Ahead**, **On Track**, **Behind**, or **At Risk*
 
 ## Cash Flow Projections
 
+Part of the **Plan path**: Goals → Cash Flow → Retirement (banner on each page).
+
 ### 30-Year Forecast
-Projects your income, expenses, savings, and net worth over 30 years with:
-- **Three inflation scenarios**: Low (4%), Moderate (6%), High (8%)
-- **Retirement age integration** — Income drops to zero at your planned retirement age
-- **Goal milestones** — Large withdrawals shown at goal target dates
-- **Year-by-year table** with income, expenses, savings, cumulative net worth
+Projects your income, expenses, savings, and net worth over your planning horizon with:
+- **Three inflation scenarios** (Low 4% / Moderate 6% / High 8%) — switch on the page; saves to Financial Profile and regenerates
+- **Retirement marker** — charts and table highlight your planned retirement age (from Retirement model, default 60); income/expenses step down after that age
+- **Surplus-safe funding** — goal SIPs never invent cash beyond annual surplus
+- **Year-by-year table** — first 10 years by default, expand to the full horizon
+- **Next steps** — jump to Retirement, Goals, or Advisor
 
 ---
 
 ## Retirement Planning
 
+Continues the **Plan path** after Cash Flow.
+
 ### Corpus Calculator
-- Estimates total corpus needed based on: current expenses, inflation, life expectancy, safe withdrawal rate (3.5%)
-- Accounts for post-retirement portfolio returns (8%)
-- Shows existing assets growing at expected returns
+- Estimates total corpus needed from current expenses, lifestyle/healthcare inflation, life expectancy, and a **3.5% safe withdrawal** assumption
+- Includes pension and rental income to reduce corpus need
+- Shows years to / in retirement and monthly SIP required to close the gap
 
-### SIP Requirement
-- Calculates exact monthly SIP needed to build your retirement corpus
-- Uses proper annuity formula: `monthly_sip = corpus_gap × r / ((1+r)^n - 1) × 1/(1+r)`
-- Adjusts for existing investments growing over time
+### Charts & Monte Carlo
+- Pre-retirement expense growth vs income/savings
+- Post-retirement monthly expenses vs pension/rental
+- Monte Carlo success rate and corpus probability cone (1,000 simulations)
 
-### What-If Scenarios
-- Adjust retirement age, expected returns, inflation assumptions
-- See how delaying retirement by 2 years or increasing SIP by ₹5K changes the outcome
+### What-If & next steps
+- Tune parameters and **Update & Calculate**
+- Cross-link to Cash Flow, What-If scenarios, and Advisor
 
 ---
 
@@ -241,7 +247,7 @@ Standard deduction: ₹50,000 | Section 87A rebate: income ≤ ₹5L
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS, shadcn/ui, Framer Motion |
 | Backend | Hono (Node.js / Vercel serverless), tRPC (type-safe APIs), Zod validation |
 | Database | Supabase Postgres with Drizzle ORM |
-| Auth | Local email/password with secure session cookies |
+| Auth | Local email/password + HTTP-only session cookies; email password reset via Resend (`APP_URL` + `RESEND_API_KEY`). No OAuth yet (`docs/oauth-plan.md`) |
 | AI | Gemini 3.8 Flash (direct API or Vercel AI Gateway) |
 | Deployment | Vercel (see `vercel.json` / `HOSTING.md`) |
 

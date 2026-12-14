@@ -2,7 +2,7 @@
 
 Personal finance planning app for India: goals, cash flow, tax, retirement, holdings import, and a Gemini-powered advisor.
 
-**Stack:** Vite + React + tRPC/Hono + Postgres (Supabase) · hosted on **Vercel** · AI via **Gemini 3.8 Flash** / Vercel AI Gateway.
+**Stack:** Vite + React + tRPC/Hono + Postgres (Supabase) · hosted on **Vercel** · AI via **Gemini 3.8 Flash** / Vercel AI Gateway · **email/password auth** (OAuth planned in [`docs/oauth-plan.md`](./docs/oauth-plan.md)).
 
 ## Quick start
 

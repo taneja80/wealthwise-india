@@ -265,3 +265,30 @@ export const taxSteps = [
 ] as const;
 
 export type TaxStepId = (typeof taxSteps)[number]["id"];
+
+/**
+ * Cross-page Plan journey — Goals → Cash Flow → Retirement.
+ * Complements in-page Tax / Portfolio steppers.
+ */
+export const planSteps = [
+  {
+    id: "goals",
+    label: "Goals",
+    description: "SIPs and timelines",
+    path: "/goals",
+  },
+  {
+    id: "cash-flow",
+    label: "Cash Flow",
+    description: "30-year forecast",
+    path: "/cash-flow",
+  },
+  {
+    id: "retirement",
+    label: "Retirement",
+    description: "Corpus & SIP needed",
+    path: "/retirement",
+  },
+] as const;
+
+export type PlanStepId = (typeof planSteps)[number]["id"];
