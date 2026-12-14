@@ -87,4 +87,39 @@ describe("toAbsoluteFetchRequest", () => {
     );
     expect(() => new URL(fixed.url)).not.toThrow();
   });
+
+  it("normalizes Node IncomingHttpHeaders (no .get) before reading host", () => {
+    // Production regression after PR #12: Vercel entry calls toAbsoluteFetchRequest
+    // with plain-object headers → resolveRequestOrigin crashed on headers.get.
+    const fake = {
+      url: "/api/trpc/localAuth.register?batch=1",
+      method: "POST",
+      body: null,
+      headers: {
+        host: "wealthwise-india.vercel.app",
+        "x-forwarded-proto": "https",
+        "content-type": "application/json",
+      },
+    } as unknown as Request;
+
+    expect(() => toAbsoluteFetchRequest(fake)).not.toThrow();
+    const fixed = toAbsoluteFetchRequest(fake);
+    expect(fixed.url).toBe(
+      "https://wealthwise-india.vercel.app/api/trpc/localAuth.register?batch=1",
+    );
+    expect(typeof fixed.headers.get).toBe("function");
+    expect(fixed.headers.get("host")).toBe("wealthwise-india.vercel.app");
+    expect(typeof fixed.headers.has).toBe("function");
+    expect(fixed.headers.has("content-type")).toBe(true);
+  });
+
+  it("resolveRequestOrigin tolerates plain-object headers", () => {
+    const fake = {
+      headers: {
+        host: "wealthwise-india.vercel.app",
+        "x-forwarded-proto": "https",
+      },
+    } as unknown as Request;
+    expect(resolveRequestOrigin(fake)).toBe("https://wealthwise-india.vercel.app");
+  });
 });
