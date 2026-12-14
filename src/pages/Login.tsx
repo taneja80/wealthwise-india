@@ -9,80 +9,54 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { motion } from "framer-motion";
 import { ArrowRight, Wallet, LogIn, UserPlus, Eye, EyeOff, KeyRound, ArrowLeft } from "lucide-react";
 
-const SECURITY_QUESTIONS = [
-  "What is the name of your first pet?",
-  "What city were you born in?",
-  "What is your mother's maiden name?",
-  "What was the name of your first school?",
-  "What is your favourite movie?",
-  "What is the name of your childhood best friend?",
-];
-
 export default function Login() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [securityQuestion, setSecurityQuestion] = useState(SECURITY_QUESTIONS[0]);
-  const [securityAnswer, setSecurityAnswer] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
 
-  // Forgot password state
-  const [forgotMode, setForgotMode] = useState<"idle" | "email" | "answer" | "done">("idle");
+  const [forgotMode, setForgotMode] = useState<"idle" | "email" | "sent">("idle");
   const [forgotEmail, setForgotEmail] = useState("");
-  const [forgotQuestion, setForgotQuestion] = useState("");
-  const [forgotAnswer, setForgotAnswer] = useState("");
-  const [newPassword, setNewPassword] = useState("");
   const [forgotError, setForgotError] = useState("");
+  const [forgotMessage, setForgotMessage] = useState("");
 
   const loginMutation = trpc.localAuth.login.useMutation({
     onSuccess: (data) => {
       setPassword("");
       if (data.success) {
-        // Returning users land on the hub; incomplete setup is guided from Dashboard.
         window.location.href = "/dashboard";
       } else {
         setError(data.error ?? "Login failed");
       }
     },
-    onError: (err) => { setPassword(""); setError(err.message); },
+    onError: (err) => {
+      setPassword("");
+      setError(err.message);
+    },
   });
 
   const registerMutation = trpc.localAuth.register.useMutation({
     onSuccess: (data) => {
       setPassword("");
       if (data.success) {
-        // New accounts start the setup journey immediately.
         window.location.href = "/profile-setup";
       } else {
         setError(data.error ?? "Registration failed");
       }
     },
-    onError: (err) => { setPassword(""); setError(err.message); },
-  });
-
-  const getQuestionMutation = trpc.localAuth.getSecurityQuestion.useMutation({
-    onSuccess: (data) => {
-      if (data.success && data.securityQuestion) {
-        setForgotQuestion(data.securityQuestion);
-        setForgotMode("answer");
-        setForgotError("");
-      } else {
-        setForgotError(data.error ?? "Account not found");
-      }
+    onError: (err) => {
+      setPassword("");
+      setError(err.message);
     },
-    onError: (err) => setForgotError(err.message),
   });
 
-  const resetMutation = trpc.localAuth.resetPassword.useMutation({
+  const requestResetMutation = trpc.localAuth.requestPasswordReset.useMutation({
     onSuccess: (data) => {
-      if (data.success) {
-        setForgotMode("done");
-        setForgotError("");
-      } else {
-        setForgotError(data.error ?? "Reset failed");
-      }
+      setForgotMode("sent");
+      setForgotError("");
+      setForgotMessage(data.message);
     },
     onError: (err) => setForgotError(err.message),
   });
@@ -101,11 +75,7 @@ export default function Login() {
         setError("Password must include uppercase, lowercase, a digit, and a special character");
         return;
       }
-      if (!securityAnswer.trim()) {
-        setError("Please provide a security answer for password recovery");
-        return;
-      }
-      registerMutation.mutate({ email, password, name: name || undefined, securityQuestion, securityAnswer });
+      registerMutation.mutate({ email, password, name: name || undefined });
     }
   };
 
@@ -114,10 +84,8 @@ export default function Login() {
   const exitForgotMode = () => {
     setForgotMode("idle");
     setForgotEmail("");
-    setForgotQuestion("");
-    setForgotAnswer("");
-    setNewPassword("");
     setForgotError("");
+    setForgotMessage("");
   };
 
   return (
@@ -148,14 +116,12 @@ export default function Login() {
               {forgotMode !== "idle" ? "Reset Password" : "Welcome to WealthWise"}
             </CardTitle>
             <p className="text-sm text-muted-foreground mt-1">
-              {forgotMode === "email" && "Enter your email to find your account"}
-              {forgotMode === "answer" && "Answer your security question"}
-              {forgotMode === "done" && "Your password has been reset!"}
+              {forgotMode === "email" && "Enter your email and we will send a reset link if an account exists"}
+              {forgotMode === "sent" && "Check your inbox for the next step"}
               {forgotMode === "idle" && "Sign in to access your financial planning dashboard"}
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
-            {/* ---- Forgot Password Flow ---- */}
             {forgotMode === "email" && (
               <div className="space-y-3">
                 <div className="space-y-2">
@@ -170,10 +136,10 @@ export default function Login() {
                 {forgotError && <p className="text-xs text-red-500 bg-red-50 p-2 rounded-lg">{forgotError}</p>}
                 <Button
                   className="w-full bg-[#1a2744] hover:bg-[#1a2744]/90"
-                  disabled={getQuestionMutation.isPending || !forgotEmail}
-                  onClick={() => getQuestionMutation.mutate({ email: forgotEmail })}
+                  disabled={requestResetMutation.isPending || !forgotEmail}
+                  onClick={() => requestResetMutation.mutate({ email: forgotEmail })}
                 >
-                  {getQuestionMutation.isPending ? "Looking up..." : "Continue"}
+                  {requestResetMutation.isPending ? "Sending..." : "Send reset link"}
                 </Button>
                 <button onClick={exitForgotMode} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mx-auto">
                   <ArrowLeft className="w-3 h-3" /> Back to Sign In
@@ -181,53 +147,15 @@ export default function Login() {
               </div>
             )}
 
-            {forgotMode === "answer" && (
-              <div className="space-y-3">
-                <div className="space-y-2">
-                  <Label>Security Question</Label>
-                  <p className="text-sm font-medium text-[#0f1a2e] bg-slate-50 p-3 rounded-lg">{forgotQuestion}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label>Your Answer</Label>
-                  <Input
-                    placeholder="Type your answer"
-                    value={forgotAnswer}
-                    onChange={(e) => setForgotAnswer(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>New Password</Label>
-                  <Input
-                    type="password"
-                    placeholder="Min 8 chars, A-z, 0-9, special"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                  />
-                </div>
-                {forgotError && <p className="text-xs text-red-500 bg-red-50 p-2 rounded-lg">{forgotError}</p>}
-                <Button
-                  className="w-full bg-[#1a2744] hover:bg-[#1a2744]/90"
-                  disabled={resetMutation.isPending || !forgotAnswer || !newPassword}
-                  onClick={() => resetMutation.mutate({ email: forgotEmail, securityAnswer: forgotAnswer, newPassword })}
-                >
-                  {resetMutation.isPending ? "Resetting..." : "Reset Password"}
-                </Button>
-                <button onClick={exitForgotMode} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mx-auto">
-                  <ArrowLeft className="w-3 h-3" /> Back to Sign In
-                </button>
-              </div>
-            )}
-
-            {forgotMode === "done" && (
+            {forgotMode === "sent" && (
               <div className="space-y-3 text-center">
-                <p className="text-sm text-emerald-600 font-medium">Password reset successfully!</p>
+                <p className="text-sm text-muted-foreground">{forgotMessage}</p>
                 <Button className="w-full bg-[#1a2744] hover:bg-[#1a2744]/90" onClick={exitForgotMode}>
-                  Sign In with New Password
+                  Back to Sign In
                 </Button>
               </div>
             )}
 
-            {/* ---- Normal Login / Register Flow ---- */}
             {forgotMode === "idle" && (
               <>
                 <Tabs value={mode} onValueChange={(v) => { setMode(v as "login" | "register"); setError(""); }}>
@@ -330,29 +258,6 @@ export default function Login() {
                             {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
                         </div>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="reg-security-q">Security Question</Label>
-                        <select
-                          id="reg-security-q"
-                          value={securityQuestion}
-                          onChange={(e) => setSecurityQuestion(e.target.value)}
-                          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        >
-                          {SECURITY_QUESTIONS.map((q) => (
-                            <option key={q} value={q}>{q}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="reg-security-a">Security Answer</Label>
-                        <Input
-                          id="reg-security-a"
-                          placeholder="Your answer (used for password recovery)"
-                          value={securityAnswer}
-                          onChange={(e) => setSecurityAnswer(e.target.value)}
-                          required
-                        />
                       </div>
                       {error && <p className="text-xs text-red-500 bg-red-50 p-2 rounded-lg">{error}</p>}
                       <Button type="submit" disabled={isPending} className="w-full bg-[#1a2744] hover:bg-[#1a2744]/90">

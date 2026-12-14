@@ -80,6 +80,8 @@ function getKey(ctx: TrpcContext, prefix: string): string {
 export const RateLimits = {
   /** Auth endpoints: 10 attempts per 15 minutes */
   auth: { maxRequests: 10, windowMs: 15 * 60 * 1000 },
+  /** Password-reset requests: 5 per 15 minutes (stricter than login) */
+  passwordReset: { maxRequests: 5, windowMs: 15 * 60 * 1000 },
   /** Chat/AI endpoints: 30 messages per 5 minutes */
   chat: { maxRequests: 30, windowMs: 5 * 60 * 1000 },
   /** Write endpoints (mutations): 60 per minute */

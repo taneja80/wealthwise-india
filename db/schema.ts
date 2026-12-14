@@ -89,6 +89,20 @@ export const localUsers = pgTable("local_users", {
 export type LocalUser = typeof localUsers.$inferSelect;
 export type InsertLocalUser = typeof localUsers.$inferInsert;
 
+// ---- Password reset tokens (email link recovery) ----
+// securityQuestion / securityAnswerHash on local_users are legacy and unused for new accounts.
+export const passwordResetTokens = pgTable("password_reset_tokens", {
+  id: serial("id").primaryKey(),
+  userId: integer("userId").notNull(),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull().unique(),
+  expiresAt: timestamp("expiresAt", { mode: "date" }).notNull(),
+  usedAt: timestamp("usedAt", { mode: "date" }),
+  createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
+});
+
+export type PasswordResetToken = typeof passwordResetTokens.$inferSelect;
+export type InsertPasswordResetToken = typeof passwordResetTokens.$inferInsert;
+
 // ---- User Profiles ----
 export const userProfiles = pgTable("user_profiles", {
   id: serial("id").primaryKey(),
