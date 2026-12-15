@@ -16,6 +16,7 @@ import { recurringRouter } from "./recurring-router";
 import { familyRouter } from "./family-router";
 import { expenseRouter } from "./expense-router";
 import { netWorthRouter } from "./networth-router";
+import { intelligenceRouter } from "./intelligence-router";
 import { createRouter, publicQuery } from "./middleware";
 
 export const appRouter = createRouter({
@@ -38,6 +39,7 @@ export const appRouter = createRouter({
   family: familyRouter,
   expense: expenseRouter,
   netWorth: netWorthRouter,
+  intelligence: intelligenceRouter,
 });
 
 export type AppRouter = typeof appRouter;

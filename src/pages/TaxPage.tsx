@@ -1104,6 +1104,33 @@ export default function TaxPage() {
               </CardContent>
             </Card>
           )}
+
+          <Card className="border-[#1a2744]/20 bg-[#1a2744]/5">
+            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[#0f1a2e]">
+                  Capital Gains &amp; Cross-Border NRI Execution Tools
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Compute your India ₹1.25L/yr LTCG tax-free harvest plan, folio cleanup, US estate tax ($60K) &amp; RNOR compliance in Action Hub.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <Button variant="outline" size="sm" asChild>
+                  <Link to="/action-hub?tab=ltcg">
+                    ₹1.25L LTCG Harvesting
+                    <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                  </Link>
+                </Button>
+                <Button size="sm" className="bg-[#1a2744] hover:bg-[#1a2744]/90" asChild>
+                  <Link to="/action-hub?tab=nri">
+                    NRI &amp; RNOR Guardrails
+                    <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                  </Link>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         </motion.section>
       </div>
     </TooltipProvider>

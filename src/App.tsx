@@ -29,6 +29,7 @@ const WhatIfPage = lazy(() => import("./pages/WhatIfPage"));
 const RecurringPage = lazy(() => import("./pages/RecurringPage"));
 const FamilyPage = lazy(() => import("./pages/FamilyPage"));
 const ExpensesPage = lazy(() => import("./pages/ExpensesPage"));
+const ActionHubPage = lazy(() => import("./pages/ActionHubPage"));
 
 function RouteFallback() {
   return (
@@ -89,6 +90,7 @@ const router = createBrowserRouter([
       { path: "/recurring", element: withSuspense(<ProtectedRoute><RecurringPage /></ProtectedRoute>) },
       { path: "/family", element: withSuspense(<ProtectedRoute><FamilyPage /></ProtectedRoute>) },
       { path: "/expenses", element: withSuspense(<ProtectedRoute><ExpensesPage /></ProtectedRoute>) },
+      { path: "/action-hub", element: withSuspense(<ProtectedRoute><ActionHubPage /></ProtectedRoute>) },
     ],
   },
   { path: "*", element: withSuspense(<NotFound />) },

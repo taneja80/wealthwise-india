@@ -10,6 +10,7 @@ import {
   boolean,
   jsonb,
   uniqueIndex,
+  index,
 } from "drizzle-orm/pg-core";
 import type {
   ContributionPlanConfig,
@@ -352,6 +353,25 @@ export const chatMessages = pgTable("chat_messages", {
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
 });
 
+// ---- Action Checklist Items (Smart + Custom tasks) ----
+export const actionChecklistItems = pgTable(
+  "action_checklist_items",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId").notNull(),
+    itemKey: varchar("itemKey", { length: 120 }),
+    title: varchar("title", { length: 255 }).notNull(),
+    category: varchar("category", { length: 40 }).default("general").notNull(),
+    priority: priorityEnum("priority").default("medium").notNull(),
+    completed: boolean("completed").default(false).notNull(),
+    completedAt: timestamp("completedAt", { mode: "date" }),
+    notes: text("notes"),
+    createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
+  },
+  (table) => [index("action_checklist_user_idx").on(table.userId)],
+);
+
 // ---- Type Exports ----
 export type UserProfile = typeof userProfiles.$inferSelect;
 export type InsertUserProfile = typeof userProfiles.$inferInsert;
@@ -381,3 +401,5 @@ export type ExpenseBreakdown = typeof expenseBreakdown.$inferSelect;
 export type InsertExpenseBreakdown = typeof expenseBreakdown.$inferInsert;
 export type NetWorthSnapshot = typeof netWorthSnapshots.$inferSelect;
 export type InsertNetWorthSnapshot = typeof netWorthSnapshots.$inferInsert;
+export type ActionChecklistItem = typeof actionChecklistItems.$inferSelect;
+export type InsertActionChecklistItem = typeof actionChecklistItems.$inferInsert;

@@ -6,6 +6,8 @@ import { eq, sql } from "drizzle-orm";
 import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
 import { generateChatCompletion } from "./lib/llm";
 import { computePortfolioAnalytics } from "./lib/portfolio-analytics";
+import { computeCrossBorderGuardrails, computeLtcgHarvestingPlan } from "@contracts/portfolio-intelligence";
+import { getINRRates } from "./currency-router";
 
 function buildFinancialContext(
   profile: {
@@ -32,6 +34,7 @@ function buildFinancialContext(
     country?: string | null;
     accountType?: string | null;
     terPercent?: string | null;
+    ticker?: string | null;
   }>,
   retirement?: {
     retirementAge: number | null;
@@ -39,6 +42,7 @@ function buildFinancialContext(
     carveOutReserves?: Array<{ name: string; amountInr: number }> | null;
     destinationScenarios?: Array<{ name: string; currency: string; housingMode: string }> | null;
   } | null,
+  inrRates?: Record<string, number>,
 ): string {
   if (!profile && !financial && userGoals.length === 0 && holdings.length === 0 && !retirement) {
     return "";
@@ -89,6 +93,19 @@ function buildFinancialContext(
     }
     if (analytics.fees.weightedTerPct !== null) {
       parts.push(`Weighted TER: ${analytics.fees.weightedTerPct}% (${analytics.fees.highFeeHoldings.length} high-fee >=1% holdings, est. 10y fee drag ₹${analytics.fees.tenYearFeeDragInr.toLocaleString("en-IN")}).`);
+    }
+    const ltcg = computeLtcgHarvestingPlan(holdings);
+    if (ltcg.recommendedHarvestGainInr > 0) {
+      parts.push(`India ₹1.25L LTCG harvesting: ₹${ltcg.recommendedHarvestGainInr.toLocaleString("en-IN")} tax-free gain harvestable (~₹${ltcg.estimatedTaxSavedInr.toLocaleString("en-IN")} tax saved).`);
+    }
+    const crossBorder = computeCrossBorderGuardrails({
+      residencyStatus: profile?.residencyStatus ?? "resident",
+      residenceCountry: profile?.residenceCountry ?? "IN",
+      holdings,
+      inrRates: inrRates ?? { INR: 1, USD: 85 },
+    });
+    if (crossBorder.usEstateTax.exceedsThreshold) {
+      parts.push(`ALERT: Direct US-situs holdings ~$${crossBorder.usEstateTax.exposedValueUsd.toLocaleString("en-US")} exceed the $60,000 non-US estate tax limit (consider Irish UCITS).`);
     }
   }
 
@@ -162,15 +179,23 @@ export const chatRouter = createRouter({
       });
 
       // Fetch user's financial data for context-aware advice
-      const [profile, financial, userGoals, holdings, retirement] = await Promise.all([
+      const [profile, financial, userGoals, holdings, retirement, inrRates] = await Promise.all([
         db.query.userProfiles.findFirst({ where: eq(userProfiles.userId, ctx.user.id) }),
         db.query.financialProfiles.findFirst({ where: eq(financialProfiles.userId, ctx.user.id) }),
         db.query.goals.findMany({ where: eq(goalsTable.userId, ctx.user.id) }),
         db.query.assetHoldings.findMany({ where: eq(assetHoldings.userId, ctx.user.id) }),
         db.query.retirementModels.findFirst({ where: eq(retirementModels.userId, ctx.user.id) }),
+        getINRRates(),
       ]);
 
-      const financialContext = buildFinancialContext(profile, financial, userGoals, holdings, retirement);
+      const financialContext = buildFinancialContext(
+        profile,
+        financial,
+        userGoals,
+        holdings,
+        retirement,
+        inrRates,
+      );
 
       const systemPrompt = `You are WealthWise, a professional financial planning advisor specialized in Indian personal finance. You provide advice on:
 - Goal-based financial planning (retirement, education, home buying, etc.)
