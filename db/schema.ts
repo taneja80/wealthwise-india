@@ -372,6 +372,26 @@ export const actionChecklistItems = pgTable(
   (table) => [index("action_checklist_user_idx").on(table.userId)],
 );
 
+// ---- Estate & Nominee Registry (no account numbers or passwords) ----
+export const nomineeRegistry = pgTable(
+  "nominee_registry",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("userId").notNull(),
+    institution: varchar("institution", { length: 160 }).notNull(),
+    accountType: varchar("accountType", { length: 80 }).notNull(),
+    country: varchar("country", { length: 8 }).default("IN").notNull(),
+    nomineeName: varchar("nomineeName", { length: 160 }).notNull(),
+    relationship: varchar("relationship", { length: 80 }),
+    nomineeSharePct: integer("nomineeSharePct").default(100).notNull(),
+    contactOrNotes: text("contactOrNotes"),
+    verifiedAt: varchar("verifiedAt", { length: 10 }),
+    createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
+  },
+  (table) => [index("nominee_registry_user_idx").on(table.userId)],
+);
+
 // ---- Type Exports ----
 export type UserProfile = typeof userProfiles.$inferSelect;
 export type InsertUserProfile = typeof userProfiles.$inferInsert;
@@ -403,3 +423,5 @@ export type NetWorthSnapshot = typeof netWorthSnapshots.$inferSelect;
 export type InsertNetWorthSnapshot = typeof netWorthSnapshots.$inferInsert;
 export type ActionChecklistItem = typeof actionChecklistItems.$inferSelect;
 export type InsertActionChecklistItem = typeof actionChecklistItems.$inferInsert;
+export type NomineeRegistryEntry = typeof nomineeRegistry.$inferSelect;
+export type InsertNomineeRegistryEntry = typeof nomineeRegistry.$inferInsert;

@@ -57,6 +57,13 @@
       "when": 1792600000000,
       "tag": "0007_phase3_action_checklist",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1792700000000,
+      "tag": "0008_phase4_nominee_registry",
+      "breakpoints": true
     }
   ]
 }

@@ -19,6 +19,7 @@ import {
   Coins,
   WalletCards,
   ClipboardCheck,
+  KeyRound,
 } from "lucide-react";
 
 export type NavItem = {
@@ -186,6 +187,12 @@ export const navGroups: NavGroup[] = [
         path: "/family",
         icon: Users,
         description: "Household members",
+      },
+      {
+        label: "Security & Backup",
+        path: "/account-security",
+        icon: KeyRound,
+        description: "Password, JSON backup & nominee map",
       },
     ],
   },

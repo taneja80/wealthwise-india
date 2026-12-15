@@ -26,7 +26,10 @@ import {
   AlertCircle,
   Target,
   Wallet,
+  Globe,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { useDisplayCurrency } from "@/providers/currency";
 import { toast } from "sonner";
 
 /** Lightweight markdown: paragraphs, bold, bullets — no new dependency. */
@@ -97,11 +100,13 @@ export default function ChatPage() {
     {},
     { enabled: !!user },
   );
+  const { currency } = useDisplayCurrency();
   const { data: userProfile } = trpc.profile.getUserProfile.useQuery(undefined, { enabled: !!user });
   const { data: financialProfile } = trpc.profile.getFinancialProfile.useQuery(undefined, {
     enabled: !!user,
   });
   const { data: goals } = trpc.goals.list.useQuery(undefined, { enabled: !!user });
+  const { data: intel } = trpc.intelligence.overview.useQuery(undefined, { enabled: !!user });
 
   const sendMessage = trpc.chat.send.useMutation({
     onSuccess: (data) => {
@@ -140,21 +145,33 @@ export default function ChatPage() {
 
   const suggestedQuestions = useMemo(() => {
     const personalized: string[] = [];
+    const status = userProfile?.residencyStatus ?? "resident";
+    if (status === "nri" || status === "rnor" || status === "oci") {
+      personalized.push(
+        `How does INR depreciation and ${status.toUpperCase()} status affect my retirement destinations?`,
+      );
+    }
+    if (intel?.guardrails.usEstateTax.exposedValueUsd && intel.guardrails.usEstateTax.exposedValueUsd > 0) {
+      personalized.push(
+        "Should I move my US-situs ETFs to Irish UCITS before crossing the $60K estate tax limit?",
+      );
+    }
+    if (intel && intel.ltcgPlan.recommendedHarvestGainInr > 0) {
+      personalized.push("How should I execute my ₹1.25L tax-free LTCG harvest and fee cleanup this FY?");
+    }
     if (goals && goals.length > 0) {
       const g = goals[0];
       personalized.push(`Am I on track for my "${g.name}" goal?`);
-      personalized.push(`How should I allocate SIP across my ${goals.length} goals?`);
     }
     if (financialProfile) {
-      personalized.push("Given my income and expenses, what emergency fund size do I need?");
-      personalized.push("How can I raise my savings rate without cutting essentials?");
+      personalized.push("How can I optimize my currency exposure, fee drag, and emergency fund?");
     }
     if (userProfile?.age) {
       personalized.push(`What's a sensible equity–debt mix for a ${userProfile.age}-year-old?`);
     }
     if (personalized.length === 0) return DEFAULT_SUGGESTIONS;
     return [...personalized, ...DEFAULT_SUGGESTIONS].slice(0, 6);
-  }, [goals, financialProfile, userProfile]);
+  }, [goals, financialProfile, userProfile, intel]);
 
   const setupIncomplete = !userProfile || !financialProfile;
   const needsGoals = !!userProfile && !!financialProfile && (!goals || goals.length === 0);
@@ -191,8 +208,24 @@ export default function ChatPage() {
             <h1 className="text-2xl font-bold text-[#0f1a2e]">AI Financial Advisor</h1>
           </div>
           <p className="text-muted-foreground text-sm">
-            Personalized answers using your profile, goals, and portfolio when available
+            Cross-border, tax-aware guidance grounded in your residency, currency exposure, cost basis, fee drag &amp; retirement destinations
           </p>
+          {userProfile && (
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              <Badge variant="outline" className="text-[10px]">
+                <Globe className="w-2.5 h-2.5 mr-1 text-[#d4a843]" />
+                {(userProfile.residencyStatus ?? "resident").toUpperCase()} ({userProfile.residenceCountry ?? "IN"})
+              </Badge>
+              <Badge variant="outline" className="text-[10px]">
+                Currency: {currency}
+              </Badge>
+              {intel && intel.ltcgPlan.recommendedHarvestGainInr > 0 && (
+                <Badge variant="outline" className="text-[10px] border-emerald-200 bg-emerald-50 text-emerald-800">
+                  LTCG Harvest Context Ready
+                </Badge>
+              )}
+            </div>
+          )}
         </div>
         {allMessages.length > 0 && (
           <Button
