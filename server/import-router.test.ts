@@ -3,6 +3,7 @@ import {
   classifyScheme,
   parseCASText,
   parseIndianNumber,
+  parseStatementText,
   sanitizeName,
 } from "./import-router";
 
@@ -228,5 +229,67 @@ Axis Fund  50000`;
     expect(result[0].instrument).toBe("SBI Bluechip Fund");
     expect(result[0].currentValue).toBe(125000);
     expect(result[0].monthlySip).toBe(10000);
+  });
+});
+
+describe("parseStatementText (IBKR & MFCentral)", () => {
+  it("parses IBKR Activity Statement Open Positions and infers IE UCITS vs US vs HK", () => {
+    const ibkrCsv = [
+      "Open Positions,Header,DataDiscriminator,Asset Category,Currency,Symbol,Quantity,Mult,Cost Price,Cost Basis,Close Price,Value,Unrealized P/L",
+      "Open Positions,Data,Summary,Stocks,USD,VWRA,1000,1,120.5,120500,145.2,145200,24700",
+      "Open Positions,Data,Summary,Stocks,USD,VOO,100,1,400,40000,520,52000,12000",
+      "Open Positions,Data,Summary,Stocks,HKD,2800.HK,5000,1,20,100000,22,110000,10000",
+      "Open Positions,Data,Total,,USD,,,,,,197200,36700",
+    ].join("\n");
+
+    const parsed = parseStatementText(ibkrCsv, "auto");
+    expect(parsed.detectedFormat).toBe("ibkr");
+    expect(parsed.rows).toHaveLength(3);
+
+    expect(parsed.rows[0]).toMatchObject({
+      instrument: "VWRA",
+      ticker: "VWRA",
+      currency: "USD",
+      country: "IE",
+      accountType: "offshore",
+      platform: "Interactive Brokers",
+      nativeCurrentValue: 145200,
+      nativeInvestedAmount: 120500,
+      units: 1000,
+    });
+    expect(parsed.rows[1]).toMatchObject({
+      instrument: "VOO",
+      currency: "USD",
+      country: "US",
+    });
+    expect(parsed.rows[2]).toMatchObject({
+      instrument: "2800.HK",
+      currency: "HKD",
+      country: "HK",
+    });
+  });
+
+  it("parses MFCentral / Kuvera CSV with cost basis, units, TER, and SIP", () => {
+    const mfCsv = [
+      "Scheme Name,Platform,Units,Invested Value,Current Value,Monthly SIP,TER",
+      '"Parag Parikh Flexi Cap Direct Growth",Kuvera,1250.5,"8,50,000","12,40,000",25000,0.63%',
+      '"SBI Bluechip Regular Growth",MFCentral,2100,"4,00,000","5,10,000",0,1.65',
+    ].join("\n");
+
+    const parsed = parseStatementText(mfCsv, "auto");
+    expect(parsed.detectedFormat).toBe("mfcentral");
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.rows[0]).toMatchObject({
+      instrument: "Parag Parikh Flexi Cap Direct Growth",
+      platform: "Kuvera",
+      currency: "INR",
+      country: "IN",
+      accountType: "resident",
+      units: 1250.5,
+      nativeInvestedAmount: 850000,
+      nativeCurrentValue: 1240000,
+      monthlySip: 25000,
+      terPercent: 0.63,
+    });
   });
 });

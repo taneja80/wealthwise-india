@@ -18,6 +18,7 @@ import {
   Users,
   Coins,
   WalletCards,
+  ClipboardCheck,
 } from "lucide-react";
 
 export type NavItem = {
@@ -77,6 +78,12 @@ export const navGroups: NavGroup[] = [
         path: "/tax-planning",
         icon: Calculator,
         description: "Guided old vs new regime workflow",
+      },
+      {
+        label: "Action Hub",
+        path: "/action-hub",
+        icon: ClipboardCheck,
+        description: "LTCG harvesting, NRI guardrails & checklist",
       },
     ],
   },

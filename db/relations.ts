@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm";
-import { localUsers, userProfiles, financialProfiles, goals, cashFlowProjections, investmentAllocations, assetHoldings, taxProfiles, retirementModels, assetProjections, chatMessages, recurringTransactions, familyMembers, expenseBreakdown, netWorthSnapshots } from "./schema";
+import { localUsers, userProfiles, financialProfiles, goals, cashFlowProjections, investmentAllocations, assetHoldings, taxProfiles, retirementModels, assetProjections, chatMessages, recurringTransactions, familyMembers, expenseBreakdown, netWorthSnapshots, actionChecklistItems } from "./schema";
 
 export const localUsersRelations = relations(localUsers, ({ many }) => ({
   goals: many(goals),
@@ -12,6 +12,7 @@ export const localUsersRelations = relations(localUsers, ({ many }) => ({
   familyMembers: many(familyMembers),
   expenseBreakdown: many(expenseBreakdown),
   netWorthSnapshots: many(netWorthSnapshots),
+  actionChecklistItems: many(actionChecklistItems),
 }));
 
 export const userProfilesRelations = relations(userProfiles, () => ({}));
@@ -49,4 +50,8 @@ export const expenseBreakdownRelations = relations(expenseBreakdown, ({ one }) =
 
 export const netWorthSnapshotsRelations = relations(netWorthSnapshots, ({ one }) => ({
   user: one(localUsers, { fields: [netWorthSnapshots.userId], references: [localUsers.id] }),
+}));
+
+export const actionChecklistItemsRelations = relations(actionChecklistItems, ({ one }) => ({
+  user: one(localUsers, { fields: [actionChecklistItems.userId], references: [localUsers.id] }),
 }));

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/tooltip";
 import { PortfolioJourney } from "@/components/PortfolioJourney";
 import { PortfolioGapsCard } from "@/components/PortfolioGapsCard";
+import { RebalanceCalculator } from "@/components/RebalanceCalculator";
 import { motion } from "framer-motion";
 import { RefreshCw, Target, TrendingUp, AlertCircle, Info, Upload } from "lucide-react";
 import { PieChart as RePieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -121,6 +122,10 @@ export default function AllocationPage() {
   });
 
   const { data: gapReport } = trpc.allocation.compareToHoldings.useQuery(undefined, {
+    enabled: !!user,
+  });
+
+  const { data: intelOverview } = trpc.intelligence.overview.useQuery(undefined, {
     enabled: !!user,
   });
 
@@ -411,6 +416,20 @@ export default function AllocationPage() {
                     </div>
                   </CardContent>
                 </Card>
+              </motion.div>
+            )}
+
+            {intelOverview && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.25 }}
+              >
+                <RebalanceCalculator
+                  actualByClass={intelOverview.actualByClass}
+                  initialTargetPctByClass={intelOverview.targetPctByClass}
+                  hasGoalTargets={intelOverview.hasGoalTargets}
+                />
               </motion.div>
             )}
 

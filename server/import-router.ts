@@ -3,6 +3,262 @@ import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { assetHoldings } from "@db/schema";
 import { eq } from "drizzle-orm";
+import { getINRRates } from "./currency-router";
+
+const UCITS_TICKER_RE = /\b(ucits|vwra|cspx|iwda|vuaa|vuag|eimi|swda|swrd|aggu|iglo|spyl|vusd)\b/i;
+
+export type StatementFormat = "auto" | "ibkr" | "mfcentral" | "cas";
+
+export type ParsedStatementRow = {
+  instrument: string;
+  nativeCurrentValue: number;
+  nativeInvestedAmount?: number;
+  monthlySip: number;
+  currency: string;
+  platform?: string;
+  country: string;
+  accountType: "resident" | "nre" | "nro" | "offshore" | "pension";
+  units?: number;
+  ticker?: string;
+  terPercent?: number;
+};
+
+export type StatementParseResult = {
+  detectedFormat: "ibkr" | "mfcentral" | "cas";
+  rows: ParsedStatementRow[];
+};
+
+function parseLooseNumber(raw: string | undefined): number {
+  if (!raw) return NaN;
+  const cleaned = raw.replace(/[₹$€£฿,\s]/g, "").trim();
+  if (!cleaned) return NaN;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+function inferCountryFromSymbolAndCurrency(symbol: string, currency: string): string {
+  const sym = symbol.toUpperCase();
+  const ccy = currency.toUpperCase();
+  if (UCITS_TICKER_RE.test(sym)) return "IE";
+  if (sym.endsWith(".HK") || ccy === "HKD") return "HK";
+  if (sym.endsWith(".NS") || sym.endsWith(".BO") || ccy === "INR") return "IN";
+  if (sym.endsWith(".SI") || ccy === "SGD") return "SG";
+  if (sym.endsWith(".L") || ccy === "GBP") return "GB";
+  if (ccy === "AED") return "AE";
+  if (ccy === "EUR") return "EU";
+  if (ccy === "CAD") return "CA";
+  if (ccy === "AUD") return "AU";
+  if (ccy === "THB") return "TH";
+  return "US";
+}
+
+function parseIbkrStatement(lines: string[]): ParsedStatementRow[] {
+  let headers: string[] | null = null;
+  const rows: ParsedStatementRow[] = [];
+
+  for (const rawLine of lines) {
+    const cells = splitCsvLine(rawLine).map((c) => c.trim());
+    if (cells.length < 4) continue;
+    const section = cells[0]?.toLowerCase() ?? "";
+    const discriminator = cells[1]?.toLowerCase() ?? "";
+
+    if (section === "open positions" && discriminator === "header") {
+      headers = cells.map((c) => c.toLowerCase());
+      continue;
+    }
+
+    if (section === "open positions" && discriminator === "data" && headers) {
+      const rowType = (cells[2] ?? "").toLowerCase();
+      if (rowType && rowType !== "summary") continue;
+
+      const idxOf = (names: string[]) => {
+        for (const n of names) {
+          const idx = headers!.findIndex((h) => h === n);
+          if (idx >= 0) return idx;
+        }
+        return -1;
+      };
+      const ccyIdx = idxOf(["currency", "ccy"]);
+      const symIdx = idxOf(["symbol", "description", "financial instrument"]);
+      const qtyIdx = idxOf(["quantity", "qty", "position"]);
+      const costIdx = idxOf(["cost basis", "cost price"]);
+      const valIdx = idxOf(["value", "market value"]);
+
+      const symbol = symIdx >= 0 ? (cells[symIdx] ?? "").trim() : "";
+      if (!symbol || /^total$/i.test(symbol)) continue;
+
+      const ccy = (ccyIdx >= 0 ? cells[ccyIdx] : "USD")?.toUpperCase() || "USD";
+      const val = Math.abs(parseLooseNumber(valIdx >= 0 ? cells[valIdx] : undefined));
+      if (!Number.isFinite(val) || val <= 0) continue;
+
+      const qty = parseLooseNumber(qtyIdx >= 0 ? cells[qtyIdx] : undefined);
+      const costBasisRaw = parseLooseNumber(costIdx >= 0 ? cells[costIdx] : undefined);
+      const country = inferCountryFromSymbolAndCurrency(symbol, ccy);
+
+      rows.push({
+        instrument: sanitizeName(symbol),
+        ticker: symbol.slice(0, 40),
+        nativeCurrentValue: Math.round(val * 100) / 100,
+        nativeInvestedAmount:
+          Number.isFinite(costBasisRaw) && costBasisRaw > 0
+            ? Math.round(Math.abs(costBasisRaw) * 100) / 100
+            : undefined,
+        monthlySip: 0,
+        currency: ccy,
+        platform: "Interactive Brokers",
+        country,
+        accountType: country === "IN" ? "resident" : "offshore",
+        units: Number.isFinite(qty) && qty > 0 ? Math.round(qty * 10000) / 10000 : undefined,
+      });
+    }
+  }
+
+  return rows;
+}
+
+function parseMfCentralCsv(lines: string[]): ParsedStatementRow[] {
+  if (lines.length < 2) return [];
+  const delim = lines[0]!.includes("\t") ? "\t" : ",";
+  const parseRow = (l: string) =>
+    (delim === "\t" ? l.split("\t") : splitCsvLine(l)).map((c) => c.trim());
+
+  const headerIdx = lines.findIndex((line) => {
+    const lower = line.toLowerCase();
+    return (
+      (lower.includes("scheme") || lower.includes("fund") || lower.includes("instrument")) &&
+      (lower.includes("value") || lower.includes("invested") || lower.includes("units"))
+    );
+  });
+  if (headerIdx < 0) return [];
+
+  const headers = parseRow(lines[headerIdx]!).map((h) => h.toLowerCase());
+  const findCol = (patterns: string[]) => {
+    for (const p of patterns) {
+      const exact = headers.findIndex((h) => h === p);
+      if (exact >= 0) return exact;
+    }
+    for (const p of patterns) {
+      const partial = headers.findIndex((h) => h.includes(p));
+      if (partial >= 0) return partial;
+    }
+    return -1;
+  };
+
+  const nameCol = findCol(["scheme name", "fund name", "instrument", "scheme", "fund"]);
+  const valCol = findCol(["current value", "market value", "valuation", "value"]);
+  const invCol = findCol(["invested value", "invested amount", "cost value", "invested"]);
+  const unitsCol = findCol(["units", "quantity"]);
+  const sipCol = findCol(["monthly sip", "sip"]);
+  const platformCol = findCol(["platform", "broker", "rta"]);
+  const terCol = findCol(["ter", "expense ratio"]);
+  const ccyCol = findCol(["currency", "ccy"]);
+  const countryCol = findCol(["country"]);
+  const acctCol = findCol(["account type", "wrapper"]);
+
+  if (nameCol < 0 || valCol < 0) return [];
+
+  const validAccounts = new Set(["resident", "nre", "nro", "offshore", "pension"]);
+  const rows: ParsedStatementRow[] = [];
+
+  for (let i = headerIdx + 1; i < lines.length; i++) {
+    const cells = parseRow(lines[i]!);
+    const name = (cells[nameCol] ?? "").trim();
+    if (!name || /^(total|grand total)/i.test(name)) continue;
+
+    const val = parseLooseNumber(cells[valCol]);
+    if (!Number.isFinite(val) || val <= 0) continue;
+
+    const inv = invCol >= 0 ? parseLooseNumber(cells[invCol]) : NaN;
+    const units = unitsCol >= 0 ? parseLooseNumber(cells[unitsCol]) : NaN;
+    const sip = sipCol >= 0 ? parseLooseNumber(cells[sipCol]) : NaN;
+    const ter = terCol >= 0 ? parseLooseNumber(cells[terCol]?.replace("%", "")) : NaN;
+    const ccy = (ccyCol >= 0 && cells[ccyCol] ? cells[ccyCol]! : "INR").toUpperCase().slice(0, 8);
+    const country = (countryCol >= 0 && cells[countryCol] ? cells[countryCol]! : ccy === "INR" ? "IN" : "US")
+      .toUpperCase()
+      .slice(0, 8);
+    const rawAcct = acctCol >= 0 ? (cells[acctCol] ?? "").toLowerCase() : "";
+    const accountType = (validAccounts.has(rawAcct)
+      ? rawAcct
+      : country === "IN"
+        ? "resident"
+        : "offshore") as ParsedStatementRow["accountType"];
+    const platform =
+      platformCol >= 0 && cells[platformCol] ? cells[platformCol]!.slice(0, 80) : "MFCentral";
+
+    rows.push({
+      instrument: sanitizeName(name),
+      nativeCurrentValue: Math.round(val * 100) / 100,
+      nativeInvestedAmount:
+        Number.isFinite(inv) && inv > 0 ? Math.round(inv * 100) / 100 : undefined,
+      monthlySip: Number.isFinite(sip) && sip > 0 ? Math.round(sip * 100) / 100 : 0,
+      currency: ccy,
+      platform,
+      country,
+      accountType,
+      units: Number.isFinite(units) && units > 0 ? Math.round(units * 10000) / 10000 : undefined,
+      terPercent:
+        Number.isFinite(ter) && ter >= 0 && ter <= 10 ? Math.round(ter * 1000) / 1000 : undefined,
+    });
+  }
+
+  return rows;
+}
+
+export function parseStatementText(
+  text: string,
+  format: StatementFormat = "auto",
+): StatementParseResult {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const isIbkr =
+    format === "ibkr" ||
+    (format === "auto" && lines.some((l) => /^open positions,/i.test(l)));
+
+  if (isIbkr) {
+    const ibkrRows = parseIbkrStatement(lines);
+    if (ibkrRows.length > 0 || format === "ibkr") {
+      return { detectedFormat: "ibkr", rows: ibkrRows };
+    }
+  }
+
+  const looksLikeMfCentral =
+    format === "mfcentral" ||
+    (format === "auto" &&
+      lines.some((l) => {
+        const lower = l.toLowerCase();
+        return (
+          (lower.includes("scheme") || lower.includes("fund") || lower.includes("instrument")) &&
+          (lower.includes("invested") ||
+            lower.includes("cost value") ||
+            lower.includes("units") ||
+            lower.includes("ter") ||
+            lower.includes("platform"))
+        );
+      }));
+
+  if (looksLikeMfCentral) {
+    const mfRows = parseMfCentralCsv(lines);
+    if (mfRows.length > 0 || format === "mfcentral") {
+      return { detectedFormat: "mfcentral", rows: mfRows };
+    }
+  }
+
+  const casRows = parseCASText(text);
+  return {
+    detectedFormat: "cas",
+    rows: casRows.map((r) => ({
+      instrument: r.instrument,
+      nativeCurrentValue: Math.round(r.currentValue * 100) / 100,
+      monthlySip: Math.round(r.monthlySip * 100) / 100,
+      currency: "INR",
+      country: "IN",
+      accountType: "resident" as const,
+    })),
+  };
+}
 
 /**
  * Maps common CDSL CAS / Kfintech / CAMS scheme names to our asset classes + tax treatment.
@@ -247,25 +503,65 @@ const holdingRowSchema = z.object({
   taxTreatment: z
     .enum(["equity_ltcg", "debt_interest", "debt_ltcg", "gold_ltcg", "real_estate_ltcg", "tax_free", "epf_tax_deferred"])
     .optional(),
+  currency: z.string().trim().min(3).max(8).optional(),
+  nativeCurrentValue: z.number().finite().positive().optional(),
+  investedAmount: z.number().finite().min(0).optional(),
+  nativeInvestedAmount: z.number().finite().min(0).optional(),
+  platform: z.string().trim().max(80).optional(),
+  country: z.string().trim().min(2).max(8).optional(),
+  accountType: z.enum(["resident", "nre", "nro", "offshore", "pension"]).optional(),
+  terPercent: z.number().finite().min(0).max(10).optional(),
+  units: z.number().finite().positive().optional(),
+  ticker: z.string().trim().max(40).optional(),
 });
 
 export const importRouter = createRouter({
   /**
-   * Parse raw CAS text and return structured holdings preview (not yet saved).
+   * Parse raw CAS / IBKR / MFCentral text and return structured holdings preview (not yet saved).
    */
   parseCAS: authedQuery
-    .input(z.object({ text: z.string().min(1).max(100_000) }))
+    .input(
+      z.object({
+        text: z.string().min(1).max(100_000),
+        format: z.enum(["auto", "ibkr", "mfcentral", "cas"]).default("auto"),
+      }),
+    )
     .mutation(async ({ input }) => {
-      const parsed = parseCASText(input.text);
+      const parsed = parseStatementText(input.text, input.format);
+      const hasForeign = parsed.rows.some((r) => r.currency !== "INR");
+      const inrRates = hasForeign ? await getINRRates() : { INR: 1 };
 
-      // Auto-classify each holding
-      return parsed.map((row) => {
+      // Auto-classify each holding & convert native currency to canonical INR
+      return parsed.rows.map((row) => {
         const classification = classifyScheme(row.instrument);
+        const fx = row.currency === "INR" ? 1 : (inrRates[row.currency] ?? 1);
+        const currentValueInr = Math.round(row.nativeCurrentValue * fx * 100) / 100;
+        const investedAmountInr =
+          row.nativeInvestedAmount !== undefined
+            ? Math.round(row.nativeInvestedAmount * fx * 100) / 100
+            : undefined;
+        const assetClass =
+          row.country !== "IN" && classification.assetClass === "equity"
+            ? ("international" as const)
+            : classification.assetClass;
+
         return {
           instrument: row.instrument,
-          currentValue: Math.round(row.currentValue * 100) / 100,
-          monthlySip: Math.round(row.monthlySip * 100) / 100,
+          currentValue: currentValueInr,
+          nativeCurrentValue: row.nativeCurrentValue,
+          investedAmount: investedAmountInr,
+          nativeInvestedAmount: row.nativeInvestedAmount,
+          monthlySip: Math.round(row.monthlySip * fx * 100) / 100,
+          currency: row.currency,
+          platform: row.platform,
+          country: row.country,
+          accountType: row.accountType,
+          units: row.units,
+          ticker: row.ticker,
+          terPercent: row.terPercent,
+          detectedFormat: parsed.detectedFormat,
           ...classification,
+          assetClass,
         };
       });
     }),
@@ -286,15 +582,31 @@ export const importRouter = createRouter({
 
       const rows = input.holdings.map((row) => {
         const classification = classifyScheme(row.instrument);
+        const ccy = (row.currency ?? "INR").toUpperCase();
         return {
           userId: ctx.user.id,
           assetClass: row.assetClass ?? classification.assetClass,
           instrument: row.instrument,
           currentValue: String(row.currentValue),
+          nativeCurrentValue: String(row.nativeCurrentValue ?? row.currentValue),
+          investedAmount: row.investedAmount !== undefined ? String(row.investedAmount) : null,
+          nativeInvestedAmount:
+            row.nativeInvestedAmount !== undefined
+              ? String(row.nativeInvestedAmount)
+              : row.investedAmount !== undefined
+                ? String(row.investedAmount)
+                : null,
           monthlySip: String(row.monthlySip),
           expectedReturn: String(row.expectedReturn ?? classification.expectedReturn),
           riskScore: String(row.riskScore ?? classification.riskScore),
           taxTreatment: row.taxTreatment ?? classification.taxTreatment,
+          currency: ccy,
+          platform: row.platform ?? null,
+          country: (row.country ?? (ccy === "INR" ? "IN" : "US")).toUpperCase(),
+          accountType: row.accountType ?? (ccy === "INR" ? "resident" : "offshore"),
+          terPercent: row.terPercent !== undefined ? String(row.terPercent) : null,
+          units: row.units !== undefined ? String(row.units) : null,
+          ticker: row.ticker ?? null,
         };
       });
 

@@ -32,7 +32,8 @@ import {
   ArrowRight,
   Landmark,
 } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatMoney } from "@/lib/format";
+import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 
 const ASSET_CLASS_VALUES = ["equity", "debt", "gold", "real_estate", "liquid", "international"] as const;
@@ -78,14 +79,38 @@ Axis Gold ETF,30000,1000
 Motilal Oswal Nasdaq 100 FOF,45000,2000
 HDFC Short Term Debt Fund,60000,0`;
 
+const SAMPLE_IBKR = `Open Positions,Header,DataDiscriminator,Asset Category,Currency,Symbol,Quantity,Mult,Cost Price,Cost Basis,Close Price,Value,Unrealized P/L
+Open Positions,Data,Summary,Stocks,USD,VWRA,850,1,115.0,97750,145.5,123675,25925
+Open Positions,Data,Summary,Stocks,USD,CSPX,120,1,460.0,55200,595.0,71400,16200
+Open Positions,Data,Summary,Stocks,HKD,2800.HK,4000,1,19.5,78000,21.5,86000,8000`;
+
+const SAMPLE_MFCENTRAL = `Scheme Name,Platform,Units,Invested Value,Current Value,Monthly SIP,TER
+"Parag Parikh Flexi Cap Fund Direct Growth",Kuvera,1420.5,"8,50,000","12,40,000",25000,0.63%
+"HDFC Mid-Cap Opportunities Direct Growth",MFCentral,2100,"4,20,000","6,15,000",15000,0.78%
+"SBI Bluechip Fund Regular Growth",MFCentral,1800,"3,50,000","4,30,000",0,1.62%`;
+
+type AccountType = "resident" | "nre" | "nro" | "offshore" | "pension";
+const VALID_ACCOUNTS = new Set<AccountType>(["resident", "nre", "nro", "offshore", "pension"]);
+
 type ParsedHolding = {
   instrument: string;
   currentValue: number;
+  nativeCurrentValue?: number;
+  investedAmount?: number;
+  nativeInvestedAmount?: number;
   monthlySip: number;
   assetClass: string;
   taxTreatment: string;
   expectedReturn: number;
   riskScore: number;
+  currency?: string;
+  platform?: string;
+  country?: string;
+  accountType?: string;
+  units?: number;
+  ticker?: string;
+  terPercent?: number;
+  detectedFormat?: string;
 };
 
 export default function ImportPage() {
@@ -97,6 +122,7 @@ export default function ImportPage() {
   const existingCount = existingHoldings?.length ?? 0;
 
   const [rawText, setRawText] = useState("");
+  const [format, setFormat] = useState<"auto" | "ibkr" | "mfcentral" | "cas">("auto");
   const [preview, setPreview] = useState<ParsedHolding[]>([]);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [importedCount, setImportedCount] = useState(0);
@@ -122,11 +148,13 @@ export default function ImportPage() {
       setImportedCount(data.imported);
       setStep("done");
       utils.asset.listHoldings.invalidate();
+      utils.asset.portfolioAnalytics.invalidate();
       utils.asset.projectByAssetClass.invalidate();
       utils.asset.portfolioHealth.invalidate();
       utils.asset.getEfficientFrontier.invalidate();
       utils.allocation.compareToHoldings.invalidate();
       utils.goals.trackProgress.invalidate();
+      utils.intelligence.overview.invalidate();
     },
     onError: (err) => {
       toast.error(err.message);
@@ -135,7 +163,20 @@ export default function ImportPage() {
 
   const handleParse = () => {
     if (!rawText.trim()) return;
-    parseMutation.mutate({ text: rawText });
+    parseMutation.mutate({ text: rawText, format });
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setRawText(reader.result);
+        toast.success(`Loaded ${file.name}`);
+      }
+    };
+    reader.readAsText(file);
   };
 
   const handleImport = () => {
@@ -143,11 +184,23 @@ export default function ImportPage() {
       holdings: preview.map((h) => ({
         instrument: h.instrument,
         currentValue: h.currentValue,
+        nativeCurrentValue: h.nativeCurrentValue,
+        investedAmount: h.investedAmount,
+        nativeInvestedAmount: h.nativeInvestedAmount,
         monthlySip: h.monthlySip,
         assetClass: isAssetClass(h.assetClass) ? h.assetClass : "equity",
         expectedReturn: h.expectedReturn,
         riskScore: h.riskScore,
         taxTreatment: isTaxTreatment(h.taxTreatment) ? h.taxTreatment : "equity_ltcg",
+        currency: h.currency,
+        platform: h.platform,
+        country: h.country,
+        accountType: VALID_ACCOUNTS.has(h.accountType as AccountType)
+          ? (h.accountType as AccountType)
+          : undefined,
+        units: h.units,
+        ticker: h.ticker,
+        terPercent: h.terPercent,
       })),
       replaceExisting,
     });
@@ -227,17 +280,44 @@ export default function ImportPage() {
               <div className="rounded-lg bg-muted/50 p-4 text-sm space-y-2">
                 <p className="font-medium">Supported formats:</p>
                 <ul className="list-disc list-inside text-muted-foreground space-y-1">
-                  <li><strong>CDSL CAS</strong> — Copy-paste the mutual fund section from your statement</li>
-                  <li><strong>CSV</strong> — <code>Scheme Name, Value, Monthly SIP</code> (one per line)</li>
-                  <li><strong>Simple list</strong> — <code>Scheme Name - ₹1,25,000</code></li>
+                  <li><strong>IBKR Activity Statement CSV</strong> — Open Positions section (auto-detects currency, cost basis &amp; UCITS vs US situs)</li>
+                  <li><strong>MFCentral / CAMS / Kuvera CSV</strong> — Includes Invested Value, Units, Platform, TER% &amp; Monthly SIP</li>
+                  <li><strong>CDSL CAS / Simple list</strong> — Copy-paste statement lines or <code>Scheme Name - ₹1,25,000</code></li>
                 </ul>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs text-muted-foreground">Statement Format</Label>
+                  <Select value={format} onValueChange={(v) => setFormat(v as typeof format)}>
+                    <SelectTrigger className="w-52 h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">Auto-Detect Format</SelectItem>
+                      <SelectItem value="ibkr">IBKR Activity CSV</SelectItem>
+                      <SelectItem value="mfcentral">MFCentral / CAMS / Kuvera CSV</SelectItem>
+                      <SelectItem value="cas">CDSL CAS / Simple List</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md border hover:bg-muted/50">
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload .csv / .txt
+                  <input
+                    type="file"
+                    accept=".csv,.txt,text/csv,text/plain"
+                    className="sr-only"
+                    onChange={handleFileUpload}
+                  />
+                </label>
               </div>
 
               <div>
                 <Label htmlFor="cas-text">Holdings Data</Label>
                 <Textarea
                   id="cas-text"
-                  placeholder="Paste your holdings here..."
+                  placeholder="Paste your IBKR CSV, MFCentral CSV, or CAS text here..."
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
                   rows={12}
@@ -245,15 +325,18 @@ export default function ImportPage() {
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button onClick={handleParse} disabled={!rawText.trim() || parseMutation.isPending}>
                   {parseMutation.isPending ? "Parsing..." : "Parse & Preview"}
                 </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => setRawText(SAMPLE_CAS)}
-                >
-                  Load Sample Data
+                <Button variant="outline" size="sm" onClick={() => setRawText(SAMPLE_CAS)}>
+                  CAS Sample
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setRawText(SAMPLE_IBKR)}>
+                  IBKR Sample
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setRawText(SAMPLE_MFCENTRAL)}>
+                  MFCentral Sample
                 </Button>
               </div>
             </CardContent>
@@ -281,7 +364,9 @@ export default function ImportPage() {
                     <TableRow>
                       <TableHead className="min-w-[200px]">Instrument</TableHead>
                       <TableHead>Asset Class</TableHead>
-                      <TableHead className="text-right">Value</TableHead>
+                      <TableHead>Platform &amp; Region</TableHead>
+                      <TableHead className="text-right">Cost Basis</TableHead>
+                      <TableHead className="text-right">Value (INR / Native)</TableHead>
                       <TableHead className="text-right">Monthly SIP</TableHead>
                       <TableHead className="text-right">Exp. Return</TableHead>
                       <TableHead className="w-10"></TableHead>
@@ -290,7 +375,12 @@ export default function ImportPage() {
                   <TableBody>
                     {preview.map((row, i) => (
                       <TableRow key={i}>
-                        <TableCell className="font-medium text-sm">{row.instrument}</TableCell>
+                        <TableCell className="font-medium text-sm">
+                          <div>{row.instrument}</div>
+                          {row.terPercent !== undefined && (
+                            <span className="text-[10px] text-muted-foreground">TER {row.terPercent}%</span>
+                          )}
+                        </TableCell>
                         <TableCell>
                           <Select
                             value={row.assetClass}
@@ -306,7 +396,38 @@ export default function ImportPage() {
                             </SelectContent>
                           </Select>
                         </TableCell>
-                        <TableCell className="text-right">{formatCurrency(row.currentValue)}</TableCell>
+                        <TableCell className="text-xs">
+                          <div className="flex flex-wrap gap-1">
+                            {row.platform && <Badge variant="outline">{row.platform}</Badge>}
+                            {row.country && (
+                              <Badge variant="outline">
+                                {row.country} · {(row.accountType ?? "resident").toUpperCase()}
+                              </Badge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right text-xs">
+                          {row.investedAmount !== undefined ? (
+                            <div>
+                              <div>{formatCurrency(row.investedAmount)}</div>
+                              {row.currency && row.currency !== "INR" && row.nativeInvestedAmount !== undefined && (
+                                <div className="text-[10px] text-muted-foreground">
+                                  {formatMoney(row.nativeInvestedAmount, row.currency)}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div>{formatCurrency(row.currentValue)}</div>
+                          {row.currency && row.currency !== "INR" && row.nativeCurrentValue !== undefined && (
+                            <div className="text-[10px] text-muted-foreground">
+                              {formatMoney(row.nativeCurrentValue, row.currency)}
+                            </div>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right">{formatCurrency(row.monthlySip)}</TableCell>
                         <TableCell className="text-right">{row.expectedReturn}%</TableCell>
                         <TableCell>
@@ -318,6 +439,8 @@ export default function ImportPage() {
                     ))}
                     <TableRow className="bg-muted/30 font-semibold">
                       <TableCell>Total</TableCell>
+                      <TableCell></TableCell>
+                      <TableCell></TableCell>
                       <TableCell></TableCell>
                       <TableCell className="text-right">{formatCurrency(totalValue)}</TableCell>
                       <TableCell className="text-right">{formatCurrency(totalSip)}/mo</TableCell>
