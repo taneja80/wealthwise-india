@@ -41,6 +41,7 @@ import {
 import { formatCurrency, formatCompact } from "@/lib/format";
 import { PlanJourney } from "@/components/PlanJourney";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 function chartFormatCurrency(value: number) {
   return formatCompact(value);
@@ -92,6 +93,9 @@ export default function CashFlowPage() {
     onSuccess: () => {
       void utils.cashFlow.get.invalidate();
     },
+    onError: (err) => {
+      toast.error(err.message || "Could not generate cash flow projections");
+    },
   });
   const generateCashFlow = generateMutation.mutate;
 
@@ -99,6 +103,9 @@ export default function CashFlowPage() {
     onSuccess: () => {
       void utils.profile.getFinancialProfile.invalidate();
       generateMutation.mutate();
+    },
+    onError: (err) => {
+      toast.error(err.message || "Could not update inflation scenario");
     },
   });
 
@@ -175,6 +182,10 @@ export default function CashFlowPage() {
 
   const latest = displayData[displayData.length - 1];
   const first = displayData[0];
+  const startingNetWorth = financialProfile
+    ? Number(financialProfile.totalAssets ?? 0) - Number(financialProfile.totalLiabilities ?? 0)
+    : (first?.netWorth ?? 0);
+  const horizonYears = financialProfile?.planningHorizon ?? 30;
   const tableRows = showAllYears ? displayData : displayData.slice(0, 10);
   const hasGoals = (goals?.length ?? 0) > 0;
   const hasCashFlow = displayData.length > 0;
@@ -194,7 +205,7 @@ export default function CashFlowPage() {
           <div>
             <h1 className="text-2xl font-bold text-[#0f1a2e]">Cash Flow Projections</h1>
             <p className="text-muted-foreground mt-1">
-              30-year forecast from your income, expenses, goals, and inflation scenario
+              {horizonYears}-year forecast from your income, expenses, goals, and inflation scenario
             </p>
           </div>
           <Tooltip>
@@ -312,8 +323,8 @@ export default function CashFlowPage() {
               {[
                 {
                   title: "Starting Net Worth",
-                  value: formatCompact(first?.netWorth ?? 0),
-                  fullValue: formatCurrency(first?.netWorth ?? 0),
+                  value: formatCompact(startingNetWorth),
+                  fullValue: formatCurrency(startingNetWorth),
                   icon: IndianRupee,
                   color: "text-blue-600",
                   bg: "bg-blue-50",

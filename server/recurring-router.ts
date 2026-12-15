@@ -17,6 +17,148 @@ const txnInput = z.object({
   notes: z.string().max(500).nullish(),
 });
 
+export type RecurringTxnLike = {
+  id: number;
+  name: string;
+  type: string;
+  amount: string | number;
+  frequency: string;
+  dueDay: number;
+  startDate: string;
+  endDate: string | null;
+  autoPay: boolean | null;
+};
+
+/** Extract YYYY-MM-DD and numeric date parts in Asia/Kolkata (IST). */
+export function todayPartsIST(now = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+  dateStr: string;
+} {
+  const dateStr = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const [year, month, day] = dateStr.split("-").map(Number);
+  return { year: year!, month: month!, day: day!, dateStr };
+}
+
+/**
+ * Compute upcoming recurring debits over the next `days` starting from today (IST).
+ * For weekly frequency, `dueDay` 1..7 represents ISO weekday (1=Mon..7=Sun),
+ * falling back to startDate's weekday when dueDay > 7.
+ */
+export function computeUpcomingDebits(
+  txns: RecurringTxnLike[],
+  days: number,
+  now = new Date(),
+): Array<{
+  id: number;
+  name: string;
+  type: string;
+  amount: string;
+  date: string;
+  autoPay: boolean | null;
+}> {
+  const ist = todayPartsIST(now);
+  const upcoming: Array<{
+    id: number;
+    name: string;
+    type: string;
+    amount: string;
+    date: string;
+    autoPay: boolean | null;
+  }> = [];
+
+  for (let d = 0; d < days; d++) {
+    const dateUtc = new Date(Date.UTC(ist.year, ist.month - 1, ist.day + d));
+    const year = dateUtc.getUTCFullYear();
+    const month0 = dateUtc.getUTCMonth(); // 0-indexed
+    const dayOfMonth = dateUtc.getUTCDate();
+    const lastDayOfMonth = new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
+    const dateStr = `${year}-${String(month0 + 1).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}`;
+
+    for (const txn of txns) {
+      if (txn.endDate && dateStr > txn.endDate) continue;
+      if (dateStr < txn.startDate) continue;
+
+      const [startY, startM, startD] = txn.startDate.split("-").map(Number);
+      const startDateUtc = new Date(Date.UTC(startY || year, (startM || 1) - 1, startD || 1));
+      const effectiveDueDay = Math.min(txn.dueDay, lastDayOfMonth);
+
+      let matches = false;
+      if (txn.frequency === "weekly") {
+        const targetWeekday =
+          txn.dueDay >= 1 && txn.dueDay <= 7 ? txn.dueDay % 7 : startDateUtc.getUTCDay();
+        if (dateUtc.getUTCDay() === targetWeekday) {
+          matches = true;
+        }
+      } else if (txn.frequency === "monthly" && dayOfMonth === effectiveDueDay) {
+        matches = true;
+      } else if (txn.frequency === "quarterly" && dayOfMonth === effectiveDueDay) {
+        const monthsDiff =
+          (year - startDateUtc.getUTCFullYear()) * 12 + (month0 - startDateUtc.getUTCMonth());
+        if (monthsDiff >= 0 && monthsDiff % 3 === 0) matches = true;
+      } else if (
+        txn.frequency === "yearly" &&
+        dayOfMonth === effectiveDueDay &&
+        month0 === startDateUtc.getUTCMonth()
+      ) {
+        matches = true;
+      }
+
+      if (matches) {
+        upcoming.push({
+          id: txn.id,
+          name: txn.name,
+          type: txn.type,
+          amount: String(txn.amount),
+          date: dateStr,
+          autoPay: txn.autoPay,
+        });
+      }
+    }
+  }
+
+  upcoming.sort((a, b) => a.date.localeCompare(b.date));
+  return upcoming;
+}
+
+/**
+ * Sum normalized monthly recurring outflow for currently active transactions (IST today).
+ * Excludes expired (`endDate < today`) and not-yet-started (`startDate > today`) items.
+ */
+export function computeMonthlyRecurringTotal(
+  txns: Pick<RecurringTxnLike, "amount" | "frequency" | "startDate" | "endDate">[],
+  now = new Date(),
+): number {
+  const { dateStr: todayStr } = todayPartsIST(now);
+  let total = 0;
+  for (const txn of txns) {
+    if (txn.startDate > todayStr) continue;
+    if (txn.endDate && txn.endDate < todayStr) continue;
+    const amount = Number(txn.amount) || 0;
+    switch (txn.frequency) {
+      case "weekly":
+        total += (amount * 52) / 12;
+        break;
+      case "monthly":
+        total += amount;
+        break;
+      case "quarterly":
+        total += amount / 3;
+        break;
+      case "yearly":
+        total += amount / 12;
+        break;
+    }
+  }
+  return Math.round(total);
+}
+
 export const recurringRouter = createRouter({
   list: authedQuery.query(async ({ ctx }) => {
     const db = getDb();
@@ -61,6 +203,10 @@ export const recurringRouter = createRouter({
       if (data.autoPay !== undefined) updates.autoPay = data.autoPay;
       if (data.notes !== undefined) updates.notes = data.notes ?? null;
 
+      if (Object.keys(updates).length === 0) {
+        return { success: true };
+      }
+
       await db.update(recurringTransactions)
         .set(updates)
         .where(and(eq(recurringTransactions.id, id), eq(recurringTransactions.userId, ctx.user.id)));
@@ -86,64 +232,7 @@ export const recurringRouter = createRouter({
         where: eq(recurringTransactions.userId, ctx.user.id),
       });
 
-      const today = new Date();
-      const upcoming: Array<{
-        id: number;
-        name: string;
-        type: string;
-        amount: string;
-        date: string;
-        autoPay: boolean | null;
-      }> = [];
-
-      for (let d = 0; d < days; d++) {
-        const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + d);
-        const year = date.getFullYear();
-        const month = date.getMonth();
-        const dayOfMonth = date.getDate();
-        const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
-        const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}`;
-
-        for (const txn of txns) {
-          // Check if end date passed
-          if (txn.endDate && dateStr > txn.endDate) continue;
-          if (dateStr < txn.startDate) continue;
-
-          const [startY, startM, startD] = txn.startDate.split("-").map(Number);
-          const startDateLocal = new Date(startY, (startM || 1) - 1, startD || 1);
-          const effectiveDueDay = Math.min(txn.dueDay, lastDayOfMonth);
-
-          let matches = false;
-          if (txn.frequency === "weekly" && date.getDay() === startDateLocal.getDay()) {
-            matches = true;
-          } else if (txn.frequency === "monthly" && dayOfMonth === effectiveDueDay) {
-            matches = true;
-          } else if (txn.frequency === "quarterly" && dayOfMonth === effectiveDueDay) {
-            const monthsDiff = (year - startDateLocal.getFullYear()) * 12 + (month - startDateLocal.getMonth());
-            if (monthsDiff >= 0 && monthsDiff % 3 === 0) matches = true;
-          } else if (
-            txn.frequency === "yearly" &&
-            dayOfMonth === effectiveDueDay &&
-            month === startDateLocal.getMonth()
-          ) {
-            matches = true;
-          }
-
-          if (matches) {
-            upcoming.push({
-              id: txn.id,
-              name: txn.name,
-              type: txn.type,
-              amount: txn.amount,
-              date: dateStr,
-              autoPay: txn.autoPay,
-            });
-          }
-        }
-      }
-
-      upcoming.sort((a, b) => a.date.localeCompare(b.date));
-      return upcoming;
+      return computeUpcomingDebits(txns, days);
     }),
 
   // Monthly total
@@ -152,16 +241,6 @@ export const recurringRouter = createRouter({
     const txns = await db.query.recurringTransactions.findMany({
       where: eq(recurringTransactions.userId, ctx.user.id),
     });
-    let total = 0;
-    for (const txn of txns) {
-      const amount = Number(txn.amount);
-      switch (txn.frequency) {
-        case "weekly": total += amount * 4.33; break;
-        case "monthly": total += amount; break;
-        case "quarterly": total += amount / 3; break;
-        case "yearly": total += amount / 12; break;
-      }
-    }
-    return { monthlyTotal: Math.round(total) };
+    return { monthlyTotal: computeMonthlyRecurringTotal(txns) };
   }),
 });

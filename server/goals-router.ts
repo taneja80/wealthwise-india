@@ -51,6 +51,53 @@ function computeStatus(projected: number, target: number): TrackingStatus {
   return "at_risk";
 }
 
+const PRIORITY_RANK: Record<string, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
+
+/**
+ * Greedily allocate illiquid asset coverage across goals by priority without
+ * double-counting the same illiquid corpus across multiple goals.
+ */
+export function allocateIlliquidCoverage(
+  goalList: Array<{ goalId: number; priority: string | null; shortfall: number }>,
+  totalIlliquid: number,
+): Map<number, number> {
+  const allocated = new Map<number, number>();
+  let remaining = Math.max(0, totalIlliquid);
+
+  const ordered = [...goalList].sort(
+    (a, b) =>
+      (PRIORITY_RANK[a.priority ?? "medium"] ?? 1) -
+      (PRIORITY_RANK[b.priority ?? "medium"] ?? 1),
+  );
+
+  for (const g of ordered) {
+    const need = Math.max(0, g.shortfall);
+    const cover = Math.min(remaining, need);
+    allocated.set(g.goalId, cover);
+    remaining -= cover;
+  }
+  return allocated;
+}
+
+/**
+ * Effective emergency fund combines the larger of Financial Profile emergencyFund
+ * or liquid cash holdings, plus any dedicated emergency-category goals.
+ */
+export function computeEffectiveEmergencyFund(
+  profileEmergencyFund: number,
+  liquidCashHoldings: number,
+  emergencyGoalAmount: number,
+): number {
+  return (
+    Math.max(Math.max(0, profileEmergencyFund), Math.max(0, liquidCashHoldings)) +
+    Math.max(0, emergencyGoalAmount)
+  );
+}
+
 export const goalsRouter = createRouter({
   list: authedQuery.query(async ({ ctx }) => {
     const db = getDb();
@@ -212,7 +259,7 @@ export const goalsRouter = createRouter({
       const DEFAULT_INFLATION = 0.06;
       const EDUCATION_INFLATION = 0.10;
 
-      const goalTracking = userGoals.map((goal) => {
+      const baseTracking = userGoals.map((goal) => {
         const target = Number(goal.targetAmount);
         const current = Number(goal.currentAmount);
         const monthly = Number(goal.monthlyContribution);
@@ -227,28 +274,62 @@ export const goalsRouter = createRouter({
           futureValueLumpSum(current, rate, years) +
           futureValueSIP(monthly, rate, years);
 
-        const requiredSIP = requiredMonthlySIP(inflationAdjustedTarget, current, rate, years);
-        const sipGap = requiredSIP - monthly;
-        const status = computeStatus(projectedValue, inflationAdjustedTarget);
-        const shortfall = inflationAdjustedTarget - projectedValue;
-
-        // How much of the illiquid assets would close the gap if sold
-        const illiquidCanCover =
-          shortfall > 0 ? Math.min(totalIlliquid, shortfall) : 0;
-        const gapAfterIlliquid = Math.max(shortfall - totalIlliquid, 0);
+        const rawShortfall = Math.max(inflationAdjustedTarget - projectedValue, 0);
 
         return {
-          goalId: goal.id,
-          goalName: goal.name,
-          category: goal.category,
-          priority: goal.priority,
-          targetAmount: target,
+          goal,
+          target,
+          current,
+          monthly,
+          rate,
+          years,
           inflationAdjustedTarget,
-          currentAmount: current,
-          monthlyContribution: monthly,
-          expectedReturn: rate,
-          timelineYears: years,
-          projectedValue: Math.round(projectedValue),
+          projectedValue,
+          rawShortfall,
+        };
+      });
+
+      const illiquidCoverage = allocateIlliquidCoverage(
+        baseTracking.map((g) => ({
+          goalId: g.goal.id,
+          priority: g.goal.priority,
+          shortfall: g.rawShortfall,
+        })),
+        totalIlliquid,
+      );
+
+      const goalTracking = baseTracking.map((item) => {
+        const illiquidCanCover = illiquidCoverage.get(item.goal.id) ?? 0;
+        const effectiveProjected = includeIlliquid
+          ? item.projectedValue + illiquidCanCover
+          : item.projectedValue;
+        const effectiveTargetForSip = includeIlliquid
+          ? Math.max(0, item.inflationAdjustedTarget - illiquidCanCover)
+          : item.inflationAdjustedTarget;
+
+        const requiredSIP = requiredMonthlySIP(
+          effectiveTargetForSip,
+          item.current,
+          item.rate,
+          item.years,
+        );
+        const sipGap = requiredSIP - item.monthly;
+        const status = computeStatus(effectiveProjected, item.inflationAdjustedTarget);
+        const shortfall = item.inflationAdjustedTarget - effectiveProjected;
+        const gapAfterIlliquid = Math.max(item.rawShortfall - illiquidCanCover, 0);
+
+        return {
+          goalId: item.goal.id,
+          goalName: item.goal.name,
+          category: item.goal.category,
+          priority: item.goal.priority,
+          targetAmount: item.target,
+          inflationAdjustedTarget: item.inflationAdjustedTarget,
+          currentAmount: item.current,
+          monthlyContribution: item.monthly,
+          expectedReturn: item.rate,
+          timelineYears: item.years,
+          projectedValue: Math.round(effectiveProjected),
           requiredMonthlySIP: Math.round(requiredSIP),
           sipGap: Math.round(sipGap),
           status,
@@ -297,7 +378,11 @@ export const goalsRouter = createRouter({
       const emergencyGoalAmount = goalTracking
         .filter((g) => g.category === "emergency")
         .reduce((s, g) => s + g.currentAmount, 0);
-      const effectiveEmergencyFund = liquidCash + emergencyGoalAmount;
+      const effectiveEmergencyFund = computeEffectiveEmergencyFund(
+        Number(fProfile?.emergencyFund ?? 0),
+        liquidCash,
+        emergencyGoalAmount,
+      );
       const emergencyFundStatus: "adequate" | "low" | "none" =
         effectiveEmergencyFund >= emergencyFundRecommended
           ? "adequate"

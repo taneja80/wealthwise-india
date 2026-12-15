@@ -43,6 +43,7 @@ import {
 } from "recharts";
 import { formatCurrency, formatCompact } from "@/lib/format";
 import { PlanJourney } from "@/components/PlanJourney";
+import { toast } from "sonner";
 
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   return (
@@ -60,11 +61,23 @@ function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   );
 }
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+const CustomTooltip = ({
+  active,
+  payload,
+  label,
+  labelPrefix = "Year",
+}: {
+  active?: boolean;
+  payload?: any[];
+  label?: string | number;
+  labelPrefix?: string;
+}) => {
   if (!active || !payload) return null;
   return (
     <div className="bg-white p-3 rounded-lg shadow-lg border border-border/50 text-sm">
-      <p className="font-medium mb-1">Year {label}</p>
+      <p className="font-medium mb-1">
+        {labelPrefix} {label}
+      </p>
       {payload.map((entry: any, i: number) => (
         <p key={i} className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
@@ -98,29 +111,37 @@ export default function RetirementPage() {
     rentalIncomePostRetirement: Number(model?.rentalIncomePostRetirement ?? 0),
   });
 
+  const [hydrated, setHydrated] = useState(false);
+
   useEffect(() => {
-    if (!model || !fProfile) return;
+    if ((!model && !fProfile) || hydrated) return;
 
     const frameId = requestAnimationFrame(() => {
       setForm({
-        retirementAge: model.retirementAge ?? 60,
-        currentMonthlyExpense: Number(model.currentMonthlyExpense ?? fProfile.monthlyExpenses ?? 0),
-        postRetirementExpensePercent: model.postRetirementExpensePercent ?? 70,
-        healthcareInflation: Number(model.healthcareInflation ?? 10),
-        lifestyleInflation: Number(model.lifestyleInflation ?? 6),
-        lifeExpectancy: model.lifeExpectancy ?? 85,
-        monthlyPension: Number(model.monthlyPension ?? 0),
-        rentalIncomePostRetirement: Number(model.rentalIncomePostRetirement ?? 0),
+        retirementAge: model?.retirementAge ?? 60,
+        currentMonthlyExpense: Number(model?.currentMonthlyExpense ?? fProfile?.monthlyExpenses ?? 0),
+        postRetirementExpensePercent: model?.postRetirementExpensePercent ?? 70,
+        healthcareInflation: Number(model?.healthcareInflation ?? 10),
+        lifestyleInflation: Number(model?.lifestyleInflation ?? 6),
+        lifeExpectancy: model?.lifeExpectancy ?? 85,
+        monthlyPension: Number(model?.monthlyPension ?? 0),
+        rentalIncomePostRetirement: Number(model?.rentalIncomePostRetirement ?? 0),
       });
+      setHydrated(true);
     });
 
     return () => cancelAnimationFrame(frameId);
-  }, [model, fProfile]);
+  }, [model, fProfile, hydrated]);
 
   const saveModel = trpc.retirement.saveModel.useMutation({
     onSuccess: () => {
       utils.retirement.getModel.invalidate();
       utils.retirement.calculate.invalidate();
+      utils.retirement.monteCarlo.invalidate();
+      toast.success("Retirement plan updated");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Could not save retirement model");
     },
   });
 
@@ -238,7 +259,7 @@ export default function RetirementPage() {
                   </Card>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="text-xs">
-                  Monthly investment needed at 10% return to bridge the gap
+                  Monthly investment needed at 8% return to bridge the gap
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -327,7 +348,7 @@ export default function RetirementPage() {
                     <p className="font-semibold">{summary.safeWithdrawalRate}%</p>
                     <p className="text-xs text-muted-foreground">Adjusted for Indian inflation</p>
                   </div>
-                  {summary.monthlyPension > 0 && (
+                  {(summary.monthlyPension > 0 || summary.monthlyRentalIncome > 0) && (
                     <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200">
                       <p className="text-xs text-emerald-600">Monthly Income Sources</p>
                       <p className="font-semibold text-emerald-700">{formatCurrency(summary.monthlyPension + summary.monthlyRentalIncome)}</p>
@@ -400,7 +421,7 @@ export default function RetirementPage() {
                               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                               <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
                               <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatCompact(v)} />
-                              <ReTooltip content={<CustomTooltip />} />
+                              <ReTooltip content={<CustomTooltip labelPrefix="Age" />} />
                               <Legend />
                               <Line type="monotone" dataKey="monthlyExpense" name="Monthly Expense" stroke="#ef4444" strokeWidth={2} dot={false} />
                               <Line type="monotone" dataKey="monthlyPension" name="Pension" stroke="#10b981" strokeWidth={2} dot={false} />
@@ -415,7 +436,7 @@ export default function RetirementPage() {
                       <CardHeader className="pb-2">
                         <CardTitle className="text-lg flex items-center gap-2">
                           <Target className="w-4 h-4 text-[#d4a843]" />
-                          Corpus Required by Year
+                          Annual Shortfall by Year
                         </CardTitle>
                       </CardHeader>
                       <CardContent>
@@ -425,7 +446,7 @@ export default function RetirementPage() {
                               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                               <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
                               <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatCompact(v)} />
-                              <ReTooltip content={<CustomTooltip />} />
+                              <ReTooltip content={<CustomTooltip labelPrefix="Age" />} />
                               <Bar dataKey="annualShortfall" name="Annual Shortfall" fill="#ef4444" radius={[4, 4, 0, 0]} />
                             </BarChart>
                           </ResponsiveContainer>
@@ -496,7 +517,7 @@ export default function RetirementPage() {
                               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                               <XAxis dataKey="age" stroke="#94a3b8" fontSize={12} label={{ value: "Age", position: "insideBottom", offset: -5 }} />
                               <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={(v) => formatCompact(v)} />
-                              <ReTooltip content={<CustomTooltip />} />
+                              <ReTooltip content={<CustomTooltip labelPrefix="Age" />} />
                               <Legend />
                               <Area type="monotone" dataKey="p10" name="10th %ile" stroke="#e5e7eb" strokeWidth={1} fill="url(#mc_p10_90)" strokeDasharray="4 2" />
                               <Area type="monotone" dataKey="p25" name="25th %ile" stroke="#a5b4fc" strokeWidth={1} fill="url(#mc_p25_75)" strokeDasharray="4 2" />

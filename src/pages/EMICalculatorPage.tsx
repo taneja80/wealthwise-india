@@ -122,8 +122,14 @@ export default function EMICalculatorPage() {
     setPrepayment(0);
   };
 
+  const handlePrincipalChange = (next: number) => {
+    const clamped = Math.max(0, next);
+    setPrincipal(clamped);
+    setPrepayment((p) => Math.min(p, clamped));
+  };
+
   return (
-    <div className="max-w-5xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-5xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
           <Calculator className="w-6 h-6 text-[#d4a843]" />
@@ -172,7 +178,7 @@ export default function EMICalculatorPage() {
                 </div>
                 <Slider
                   value={[principal]}
-                  onValueChange={([v]) => setPrincipal(v)}
+                  onValueChange={([v]) => handlePrincipalChange(v)}
                   min={100000}
                   max={50000000}
                   step={100000}
@@ -180,7 +186,7 @@ export default function EMICalculatorPage() {
                 <Input
                   type="number"
                   value={principal}
-                  onChange={(e) => setPrincipal(Math.max(0, Number(e.target.value)))}
+                  onChange={(e) => handlePrincipalChange(Number(e.target.value) || 0)}
                   className="mt-2 h-8 text-sm"
                 />
               </div>
@@ -219,8 +225,10 @@ export default function EMICalculatorPage() {
                 />
                 <Input
                   type="number"
+                  min={1}
+                  max={480}
                   value={tenureMonths}
-                  onChange={(e) => setTenureMonths(Math.max(1, Number(e.target.value)))}
+                  onChange={(e) => setTenureMonths(Math.min(480, Math.max(1, Number(e.target.value) || 1)))}
                   className="mt-2 h-8 text-sm"
                 />
               </div>

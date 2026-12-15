@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,20 +14,42 @@ import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import { ArrowLeftRight, RefreshCw, IndianRupee, Globe } from "lucide-react";
 import { formatNumber } from "@/lib/format";
+import { toast } from "sonner";
 
 export default function CurrencyPage() {
+  const utils = trpc.useUtils();
   const [amount, setAmount] = useState(1000);
+  const [debouncedAmount, setDebouncedAmount] = useState(1000);
   const [fromCurrency, setFromCurrency] = useState("USD");
   const [toCurrency, setToCurrency] = useState("INR");
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedAmount(amount), 250);
+    return () => clearTimeout(timer);
+  }, [amount]);
 
   const { data: currencies } = trpc.currency.list.useQuery();
-  const { data: ratesData, refetch: refetchRates, isFetching: ratesFetching } =
-    trpc.currency.rates.useQuery();
+  const { data: ratesData, isFetching: ratesFetching } = trpc.currency.rates.useQuery();
 
   const { data: conversion } = trpc.currency.convert.useQuery(
-    { amount, from: fromCurrency, to: toCurrency },
-    { enabled: amount > 0 },
+    { amount: debouncedAmount, from: fromCurrency, to: toCurrency },
+    { enabled: debouncedAmount > 0 },
   );
+
+  const handleForceRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      const fresh = await utils.currency.rates.fetch({ forceRefresh: true });
+      utils.currency.rates.setData(undefined, fresh);
+      await utils.currency.convert.invalidate();
+      toast.success(fresh.isFallback ? "Upstream unreachable; using fallback rates" : "Exchange rates refreshed");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to refresh exchange rates");
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const swap = () => {
     setFromCurrency(toCurrency);
@@ -35,10 +57,12 @@ export default function CurrencyPage() {
   };
 
   const rates = useMemo(() => ratesData?.rates ?? {}, [ratesData?.rates]);
+  const hasRates = Object.keys(rates).length > 0;
   const currencyList = useMemo(() => currencies ?? [], [currencies]);
 
   // Popular cross rates for the selected "from" currency
   const crossRates = useMemo(() => {
+    if (!hasRates) return [];
     const popular = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "JPY", "CAD", "AUD"];
     const fromRate = rates[fromCurrency] ?? 1;
     return popular
@@ -51,13 +75,13 @@ export default function CurrencyPage() {
           rate: fromRate / toRate,
         };
       });
-  }, [fromCurrency, rates, currencyList]);
+  }, [fromCurrency, rates, hasRates, currencyList]);
 
   const fromMeta = currencyList.find((c) => c.code === fromCurrency);
   const toMeta = currencyList.find((c) => c.code === toCurrency);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-4xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
           <Globe className="w-6 h-6 text-[#d4a843]" />
@@ -153,10 +177,10 @@ export default function CurrencyPage() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => refetchRates()}
-                  disabled={ratesFetching}
+                  onClick={handleForceRefresh}
+                  disabled={ratesFetching || isRefreshing}
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 mr-1 ${ratesFetching ? "animate-spin" : ""}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 mr-1 ${(ratesFetching || isRefreshing) ? "animate-spin" : ""}`} />
                   Refresh
                 </Button>
               </div>
@@ -216,25 +240,33 @@ export default function CurrencyPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {[1, 10, 100, 500, 1000, 5000, 10000, 50000, 100000].map((qty) => {
-                    const fromRate = rates[fromCurrency] ?? 1;
-                    const toRate = rates[toCurrency] ?? 1;
-                    const converted = qty * (fromRate / toRate);
-                    const inr = qty * fromRate;
-                    return (
-                      <tr key={qty} className="border-b border-border/30">
-                        <td className="py-1.5">{fromMeta?.symbol}{formatNumber(qty)}</td>
-                        <td className="text-right font-medium">
-                          {toMeta?.symbol}{formatNumber(Math.round(converted * 100) / 100)}
-                        </td>
-                        {toCurrency !== "INR" && fromCurrency !== "INR" && (
-                          <td className="text-right text-muted-foreground">
-                            ₹{formatNumber(Math.round(inr * 100) / 100)}
+                  {hasRates ? (
+                    [1, 10, 100, 500, 1000, 5000, 10000, 50000, 100000].map((qty) => {
+                      const fromRate = rates[fromCurrency] ?? 1;
+                      const toRate = rates[toCurrency] ?? 1;
+                      const converted = qty * (fromRate / toRate);
+                      const inr = qty * fromRate;
+                      return (
+                        <tr key={qty} className="border-b border-border/30">
+                          <td className="py-1.5">{fromMeta?.symbol}{formatNumber(qty)}</td>
+                          <td className="text-right font-medium">
+                            {toMeta?.symbol}{formatNumber(Math.round(converted * 100) / 100)}
                           </td>
-                        )}
-                      </tr>
-                    );
-                  })}
+                          {toCurrency !== "INR" && fromCurrency !== "INR" && (
+                            <td className="text-right text-muted-foreground">
+                              ₹{formatNumber(Math.round(inr * 100) / 100)}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={3} className="py-4 text-center text-muted-foreground">
+                        Loading exchange rates...
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -244,7 +276,9 @@ export default function CurrencyPage() {
 
       {ratesData && (
         <p className="text-xs text-center text-muted-foreground">
-          Rates last updated: {new Date(ratesData.updatedAt).toLocaleString("en-IN")}
+          {ratesData.isFallback || !ratesData.updatedAt
+            ? "Using offline fallback reference rates (live rate feed unavailable)"
+            : `Rates last updated: ${new Date(ratesData.updatedAt).toLocaleString("en-IN")}`}
         </p>
       )}
     </div>

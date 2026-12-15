@@ -41,9 +41,13 @@ type TaxForm = {
   section80dParents: number;
   section80ccd1b: number;
   section24b: number;
+  section80e: number;
+  section80g: number;
   hraExemption: number;
+  ltaClaimed: boolean;
   hasNps: boolean;
   hasPpf: boolean;
+  hasEpf: boolean;
   hasHealthInsurance: boolean;
   parentsSeniorCitizen: boolean;
 };
@@ -155,9 +159,13 @@ export default function TaxPage() {
     section80dParents: 0,
     section80ccd1b: 0,
     section24b: 0,
+    section80e: 0,
+    section80g: 0,
     hraExemption: 0,
+    ltaClaimed: false,
     hasNps: false,
     hasPpf: false,
+    hasEpf: false,
     hasHealthInsurance: false,
     parentsSeniorCitizen: false,
   });
@@ -174,9 +182,13 @@ export default function TaxPage() {
         section80dParents: Number(profile.section80dParents ?? 0),
         section80ccd1b: Number(profile.section80ccd1b ?? 0),
         section24b: Number(profile.section24b ?? 0),
+        section80e: Number(profile.section80e ?? 0),
+        section80g: Number(profile.section80g ?? 0),
         hraExemption: Number(profile.hraExemption ?? 0),
+        ltaClaimed: profile.ltaClaimed ?? false,
         hasNps: profile.hasNps ?? false,
         hasPpf: profile.hasPpf ?? false,
+        hasEpf: profile.hasEpf ?? false,
         hasHealthInsurance: profile.hasHealthInsurance ?? false,
         parentsSeniorCitizen: profile.parentsSeniorCitizen ?? false,
       });
@@ -203,10 +215,10 @@ export default function TaxPage() {
       hasPpf: deferredForm.hasPpf,
       hasHealthInsurance: deferredForm.hasHealthInsurance,
       parentsSeniorCitizen: deferredForm.parentsSeniorCitizen,
-      section80e: 0,
-      section80g: 0,
-      ltaClaimed: false,
-      hasEpf: profile?.hasEpf ?? false,
+      section80e: deferredForm.section80e,
+      section80g: deferredForm.section80g,
+      ltaClaimed: deferredForm.ltaClaimed,
+      hasEpf: deferredForm.hasEpf,
     },
     {
       enabled: hasFinancialProfile,
@@ -242,10 +254,10 @@ export default function TaxPage() {
       hasPpf: form.hasPpf,
       hasHealthInsurance: form.hasHealthInsurance,
       parentsSeniorCitizen: form.parentsSeniorCitizen,
-      section80e: 0,
-      section80g: 0,
-      ltaClaimed: false,
-      hasEpf: profile?.hasEpf ?? false,
+      section80e: form.section80e,
+      section80g: form.section80g,
+      ltaClaimed: form.ltaClaimed,
+      hasEpf: form.hasEpf,
     });
   };
 
@@ -293,7 +305,10 @@ export default function TaxPage() {
     form.section80dParents > 0 ||
     form.section80ccd1b > 0 ||
     form.section24b > 0 ||
-    form.hraExemption > 0;
+    form.section80e > 0 ||
+    form.section80g > 0 ||
+    form.hraExemption > 0 ||
+    form.ltaClaimed;
 
   const completed: Partial<Record<TaxStepId, boolean>> = {
     income: hasFinancialProfile && annualIncome > 0,
@@ -615,6 +630,30 @@ export default function TaxPage() {
                       placeholder="0"
                     />
                   </div>
+                  <div className="space-y-2">
+                    <TooltipLabel
+                      label="Section 80E - Education Loan (₹)"
+                      tip="Interest paid on an education loan (no upper cap under old regime)"
+                    />
+                    <Input
+                      type="number"
+                      value={form.section80e}
+                      onChange={(e) => setForm({ ...form, section80e: Number(e.target.value) })}
+                      placeholder="0"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <TooltipLabel
+                      label="Section 80G - Donations (₹)"
+                      tip="Eligible charitable donations deductible under Section 80G"
+                    />
+                    <Input
+                      type="number"
+                      value={form.section80g}
+                      onChange={(e) => setForm({ ...form, section80g: Number(e.target.value) })}
+                      placeholder="0"
+                    />
+                  </div>
                 </div>
 
                 {form.regime === "new" && (
@@ -645,6 +684,16 @@ export default function TaxPage() {
                       key: "hasPpf" as const,
                       label: "Have PPF?",
                       tip: "Public Provident Fund — qualifies for 80C (EEE)",
+                    },
+                    {
+                      key: "hasEpf" as const,
+                      label: "Have EPF?",
+                      tip: "Employees' Provident Fund — qualifies for 80C",
+                    },
+                    {
+                      key: "ltaClaimed" as const,
+                      label: "Claiming LTA?",
+                      tip: "Leave Travel Allowance exemption under old regime",
                     },
                   ].map((item) => (
                     <div

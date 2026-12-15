@@ -28,7 +28,7 @@ describe("getAllocationForGoal", () => {
     expect(sumPercents(retirement)).toBe(100);
   });
 
-  it("forces emergency goals toward liquid with low equity", () => {
+  it("forces emergency goals toward liquid with zero real estate or international", () => {
     const allocations = getAllocationForGoal("emergency", 10, "medium", 5_000);
     expect(sumPercents(allocations)).toBe(100);
     const byClass = Object.fromEntries(
@@ -36,10 +36,27 @@ describe("getAllocationForGoal", () => {
     );
     expect(byClass.liquid).toBe(50);
     expect(byClass.equity).toBe(5);
+    expect(byClass.real_estate ?? 0).toBe(0);
+    expect(byClass.international ?? 0).toBe(0);
     // liquid should dominate every other class
     for (const [cls, pct] of Object.entries(byClass)) {
       if (cls !== "liquid") expect(pct).toBeLessThan(byClass.liquid);
     }
+  });
+
+  it("never increases equity for high-priority short-term goals and assigns conservative risk", () => {
+    const shortHigh = getAllocationForGoal("travel", 2, "high", 10_000);
+    const byClass = Object.fromEntries(
+      shortHigh.map((a) => [a.assetClass, a.allocationPercent]),
+    );
+    expect(byClass.equity).toBeLessThanOrEqual(5);
+    expect(shortHigh[0]?.riskLevel).toBe("conservative");
+
+    const emergencyHigh = getAllocationForGoal("emergency", 10, "high", 5_000);
+    const emergencyEquity =
+      emergencyHigh.find((a) => a.assetClass === "equity")?.allocationPercent ?? 0;
+    expect(emergencyEquity).toBe(5);
+    expect(emergencyHigh[0]?.riskLevel).toBe("conservative");
   });
 
   it("sizes recommended amounts from SIP × years", () => {

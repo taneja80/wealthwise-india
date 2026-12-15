@@ -1,5 +1,5 @@
 import type { FetchCreateContextFnOptions } from "@trpc/server/adapters/fetch";
-import { verifyLocalToken } from "./local-auth-router";
+import { isSessionValidForUser, verifyLocalToken } from "./local-auth-router";
 import { ensureDbReady } from "./queries/connection";
 import { localUsers } from "@db/schema";
 import { LocalSession } from "@contracts/constants";
@@ -34,7 +34,7 @@ export async function createContext(
       if (payload) {
         const db = await ensureDbReady();
         const rows = await db.select().from(localUsers).where(eq(localUsers.id, payload.userId)).limit(1);
-        if (rows.length > 0) {
+        if (rows.length > 0 && isSessionValidForUser(payload, rows[0])) {
           const u = rows[0];
           ctx.user = {
             id: u.id,

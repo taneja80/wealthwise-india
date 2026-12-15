@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { assetHoldings, financialProfiles, netWorthSnapshots } from "@db/schema";
-import { and, asc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { refreshAllNavValues, refreshLivePrices } from "./asset-router";
 
 /** Minimum interval between valuation refreshes triggered by snapshots. */
@@ -73,11 +73,14 @@ export function computeSnapshotTotals(
   };
 }
 
-function todayString(now = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+/** Format a date in IST (Asia/Kolkata) as YYYY-MM-DD so daily snapshots align with India calendar days. */
+export function todayStringIST(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
 }
 
 export const netWorthRouter = createRouter({
@@ -107,21 +110,27 @@ export const netWorthRouter = createRouter({
     ]);
 
     const totals = computeSnapshotTotals(holdings, fProfile);
-    const date = todayString();
+    const date = todayStringIST();
 
-    await db.transaction(async (tx) => {
-      await tx
-        .delete(netWorthSnapshots)
-        .where(and(eq(netWorthSnapshots.userId, userId), eq(netWorthSnapshots.date, date)));
-      await tx.insert(netWorthSnapshots).values({
+    await db
+      .insert(netWorthSnapshots)
+      .values({
         userId,
         date,
         totalAssets: String(totals.totalAssets),
         totalLiabilities: String(totals.totalLiabilities),
         netWorth: String(totals.netWorth),
         breakdown: totals.breakdown,
+      })
+      .onConflictDoUpdate({
+        target: [netWorthSnapshots.userId, netWorthSnapshots.date],
+        set: {
+          totalAssets: String(totals.totalAssets),
+          totalLiabilities: String(totals.totalLiabilities),
+          netWorth: String(totals.netWorth),
+          breakdown: totals.breakdown,
+        },
       });
-    });
 
     return { date, ...totals };
   }),
@@ -133,10 +142,10 @@ export const netWorthRouter = createRouter({
       const db = getDb();
       const rows = await db.query.netWorthSnapshots.findMany({
         where: eq(netWorthSnapshots.userId, ctx.user.id),
-        orderBy: [asc(netWorthSnapshots.date)],
+        orderBy: [desc(netWorthSnapshots.date)],
         limit: input?.limit ?? 366,
       });
-      return rows.map((r) => ({
+      return rows.reverse().map((r) => ({
         id: r.id,
         date: r.date,
         totalAssets: Number(r.totalAssets),

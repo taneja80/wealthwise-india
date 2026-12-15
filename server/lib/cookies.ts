@@ -1,8 +1,13 @@
 import type { CookieOptions } from "hono/utils/cookie";
 
 function isLocalhost(headers: Headers): boolean {
-  const host = headers.get("host") || "";
-  return host.startsWith("localhost:") || host.startsWith("127.0.0.1:");
+  const rawHost = (headers.get("host") || "").trim().toLowerCase();
+  if (!rawHost) return false;
+  if (rawHost === "::1" || rawHost === "[::1]" || rawHost.startsWith("[::1]:")) {
+    return true;
+  }
+  const hostname = rawHost.split(":")[0];
+  return hostname === "localhost" || hostname === "127.0.0.1";
 }
 
 /**

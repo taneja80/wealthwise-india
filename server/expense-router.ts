@@ -10,6 +10,26 @@ const CATEGORIES = [
   "education", "healthcare", "transport", "subscriptions", "shopping", "dining", "other",
 ] as const;
 
+export function buildExpenseRows(
+  userId: number,
+  month: string,
+  categories: Array<{
+    category: (typeof CATEGORIES)[number];
+    amount: number;
+    notes?: string | null;
+  }>,
+) {
+  return categories
+    .filter((c) => c.amount > 0)
+    .map((c) => ({
+      userId,
+      category: c.category,
+      amount: String(c.amount),
+      month,
+      notes: c.notes ?? null,
+    }));
+}
+
 export const expenseRouter = createRouter({
   list: authedQuery
     .input(z.object({ month: z.string().regex(/^\d{4}-\d{2}$/) }))
@@ -35,26 +55,20 @@ export const expenseRouter = createRouter({
     }))
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      // Delete existing for this month then re-insert
-      await db.delete(expenseBreakdown)
-        .where(and(
-          eq(expenseBreakdown.userId, ctx.user.id),
-          eq(expenseBreakdown.month, input.month),
-        ));
+      const rows = buildExpenseRows(ctx.user.id, input.month, input.categories);
 
-      if (input.categories.length > 0) {
-        await db.insert(expenseBreakdown).values(
-          input.categories
-            .filter((c) => c.amount > 0)
-            .map((c) => ({
-              userId: ctx.user.id,
-              category: c.category,
-              amount: String(c.amount),
-              month: input.month,
-              notes: c.notes ?? null,
-            })),
-        );
-      }
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(expenseBreakdown)
+          .where(and(
+            eq(expenseBreakdown.userId, ctx.user.id),
+            eq(expenseBreakdown.month, input.month),
+          ));
+
+        if (rows.length > 0) {
+          await tx.insert(expenseBreakdown).values(rows);
+        }
+      });
       return { success: true };
     }),
 

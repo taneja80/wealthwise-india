@@ -77,22 +77,27 @@ HDFC Mutual Fund
     expect(result).toHaveLength(0);
   });
 
-  it("requires at least 5 semicolons (4-column not supported)", () => {
-    // The parser outer check needs parts.length >= 5
+  it("parses legacy 4-column format (Code;SchemeName;NAV;Date)", () => {
     const text = `Test Mutual Fund
 300001;Some Old Scheme;45.6789;01-Jan-2026`;
 
     const result = parseAMFIText(text);
-    expect(result).toHaveLength(0);
+    expect(result).toHaveLength(1);
+    expect(result[0].schemeCode).toBe("300001");
+    expect(result[0].schemeName).toBe("Some Old Scheme");
+    expect(result[0].nav).toBe("45.6789");
+    expect(result[0].date).toBe("01-Jan-2026");
   });
 
-  it("parses 5-column format", () => {
+  it("parses 5-column format (Code;ISIN;SchemeName;NAV;Date)", () => {
     const text = `Test Mutual Fund
 300001;INF001;Some Old Scheme;45.6789;01-Jan-2026`;
 
     const result = parseAMFIText(text);
     expect(result).toHaveLength(1);
-    expect(result[0].schemeName).toBe("INF001");
-    expect(result[0].nav).toBe("Some Old Scheme");
+    expect(result[0].schemeCode).toBe("300001");
+    expect(result[0].schemeName).toBe("Some Old Scheme");
+    expect(result[0].nav).toBe("45.6789");
+    expect(result[0].date).toBe("01-Jan-2026");
   });
 });

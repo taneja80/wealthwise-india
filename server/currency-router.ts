@@ -52,17 +52,29 @@ const CURRENCY_META: Record<string, { name: string; symbol: string; flag: string
 // ---- In-memory cache for exchange rates ----
 let cachedRates: Record<string, number> | null = null;
 let cacheTimestamp = 0;
-const CACHE_TTL = 60 * 60 * 1000; // 1 hour
+let cacheExpiresAt = 0;
+let isFallbackCache = false;
+const LIVE_CACHE_TTL = 60 * 60 * 1000; // 1 hour
+const FALLBACK_CACHE_TTL = 60 * 1000; // 1 minute retry backoff on errors
+
+export type RatesResult = {
+  rates: Record<string, number>;
+  updatedAt: string | null;
+  isFallback: boolean;
+};
 
 /**
- * Fetch latest INR-based exchange rates from a free public API.
- * Falls back to hardcoded rates if API is unavailable.
- * Exported so other routers (e.g. asset live-price refresh) can convert to INR.
+ * Fetch latest INR-based exchange rates with metadata (timestamp + fallback status).
+ * Avoids caching hardcoded fallback rates for a full hour on transient errors.
  */
-export async function getINRRates(): Promise<Record<string, number>> {
+export async function getINRRatesWithMeta(forceRefresh = false): Promise<RatesResult> {
   const now = Date.now();
-  if (cachedRates && now - cacheTimestamp < CACHE_TTL) {
-    return cachedRates;
+  if (!forceRefresh && cachedRates && now < cacheExpiresAt) {
+    return {
+      rates: cachedRates,
+      updatedAt: cacheTimestamp > 0 ? new Date(cacheTimestamp).toISOString() : null,
+      isFallback: isFallbackCache,
+    };
   }
 
   try {
@@ -84,15 +96,45 @@ export async function getINRRates(): Promise<Record<string, number>> {
       }
       cachedRates = inrRates;
       cacheTimestamp = now;
-      return inrRates;
+      cacheExpiresAt = now + LIVE_CACHE_TTL;
+      isFallbackCache = false;
+      return {
+        rates: inrRates,
+        updatedAt: new Date(cacheTimestamp).toISOString(),
+        isFallback: false,
+      };
     }
     throw new Error("Invalid API response");
   } catch {
-    // Return fallback rates
+    if (cachedRates && !isFallbackCache) {
+      // Keep previous live rates during transient failure, retry after 1 minute.
+      cacheExpiresAt = now + FALLBACK_CACHE_TTL;
+      return {
+        rates: cachedRates,
+        updatedAt: cacheTimestamp > 0 ? new Date(cacheTimestamp).toISOString() : null,
+        isFallback: false,
+      };
+    }
     cachedRates = FALLBACK_RATES;
-    cacheTimestamp = now;
-    return FALLBACK_RATES;
+    cacheTimestamp = 0;
+    cacheExpiresAt = now + FALLBACK_CACHE_TTL;
+    isFallbackCache = true;
+    return {
+      rates: FALLBACK_RATES,
+      updatedAt: null,
+      isFallback: true,
+    };
   }
+}
+
+/**
+ * Fetch latest INR-based exchange rates from a free public API.
+ * Falls back to hardcoded rates if API is unavailable.
+ * Exported so other routers (e.g. asset live-price refresh) can convert to INR.
+ */
+export async function getINRRates(forceRefresh = false): Promise<Record<string, number>> {
+  const { rates } = await getINRRatesWithMeta(forceRefresh);
+  return rates;
 }
 
 export const currencyRouter = createRouter({
@@ -108,16 +150,19 @@ export const currencyRouter = createRouter({
 
   /**
    * Get current exchange rates (all currencies relative to INR).
-   * Returns { rates: Record<code, inrPerUnit>, updatedAt }
+   * Returns { base, rates, updatedAt, isFallback }
    */
-  rates: publicQuery.query(async () => {
-    const rates = await getINRRates();
-    return {
-      base: "INR",
-      rates,
-      updatedAt: new Date(cacheTimestamp).toISOString(),
-    };
-  }),
+  rates: publicQuery
+    .input(z.object({ forceRefresh: z.boolean().default(false) }).optional())
+    .query(async ({ input }) => {
+      const meta = await getINRRatesWithMeta(input?.forceRefresh ?? false);
+      return {
+        base: "INR",
+        rates: meta.rates,
+        updatedAt: meta.updatedAt,
+        isFallback: meta.isFallback,
+      };
+    }),
 
   /**
    * Convert an amount between two currencies.

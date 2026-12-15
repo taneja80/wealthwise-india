@@ -5,12 +5,37 @@ import { retirementModels, userProfiles, financialProfiles } from "@db/schema";
 import { eq } from "drizzle-orm";
 import { safeDecimal } from "./lib/validation";
 
+/**
+ * Compute target retirement corpus at retirement age using a safe withdrawal rate.
+ * Shared by `calculate` and `monteCarlo` so both endpoints use identical targets.
+ */
+export function computeRetirementCorpusNeeded(opts: {
+  currentMonthlyExpense: number;
+  lifestyleInflationPct: number;
+  yearsToRetirement: number;
+  postRetirementExpensePercent: number;
+  monthlyPension: number;
+  rentalIncomePostRetirement: number;
+  safeWithdrawalRate?: number;
+}): number {
+  const safeYears = Math.max(0, opts.yearsToRetirement);
+  const finalMonthly =
+    opts.currentMonthlyExpense *
+    Math.pow(1 + opts.lifestyleInflationPct / 100, safeYears);
+  const annualNeed = finalMonthly * (opts.postRetirementExpensePercent / 100) * 12;
+  const annualIncomeSources =
+    (opts.monthlyPension + opts.rentalIncomePostRetirement) * 12;
+  const netAnnualNeed = Math.max(annualNeed - annualIncomeSources, 0);
+  return netAnnualNeed / (opts.safeWithdrawalRate ?? 0.035);
+}
+
 export const retirementRouter = createRouter({
   getModel: authedQuery.query(async ({ ctx }) => {
     const db = getDb();
-    return db.query.retirementModels.findFirst({
+    const model = await db.query.retirementModels.findFirst({
       where: eq(retirementModels.userId, ctx.user.id),
-    }) ?? null;
+    });
+    return model ?? null;
   }),
 
   saveModel: authedQuery
@@ -29,9 +54,6 @@ export const retirementRouter = createRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const existing = await db.query.retirementModels.findFirst({
-        where: eq(retirementModels.userId, ctx.user.id),
-      });
       const data: Record<string, string | number | boolean | Date | null | undefined> = {
         retirementAge: input.retirementAge,
         currentMonthlyExpense: String(input.currentMonthlyExpense),
@@ -43,11 +65,19 @@ export const retirementRouter = createRouter({
         monthlyPension: String(input.monthlyPension),
         rentalIncomePostRetirement: String(input.rentalIncomePostRetirement),
       };
-      if (existing) {
-        await db.update(retirementModels).set({ ...data, updatedAt: new Date() }).where(eq(retirementModels.userId, ctx.user.id));
-      } else {
-        await db.insert(retirementModels).values({ ...data, userId: ctx.user.id });
-      }
+      await db.transaction(async (tx) => {
+        const existing = await tx.query.retirementModels.findFirst({
+          where: eq(retirementModels.userId, ctx.user.id),
+        });
+        if (existing) {
+          await tx
+            .update(retirementModels)
+            .set({ ...data, updatedAt: new Date() })
+            .where(eq(retirementModels.userId, ctx.user.id));
+        } else {
+          await tx.insert(retirementModels).values({ ...data, userId: ctx.user.id });
+        }
+      });
       return { success: true };
     }),
 
@@ -79,8 +109,12 @@ export const retirementRouter = createRouter({
     };
 
     const retirementAge = modelData.retirementAge ?? 60;
-    const yearsToRetirement = retirementAge - age;
-    const yearsInRetirement = (modelData.lifeExpectancy ?? 85) - retirementAge;
+    const yearsToRetirement = Math.max(retirementAge - age, 0);
+    const effectiveRetirementAge = Math.max(retirementAge, age);
+    const yearsInRetirement = Math.max(
+      (modelData.lifeExpectancy ?? 85) - effectiveRetirementAge,
+      0,
+    );
     const currentMonthlyExpense = Number(modelData.currentMonthlyExpense);
     const expensePercent = (modelData.postRetirementExpensePercent ?? 70) / 100;
     const healthcareInflation = Number(modelData.healthcareInflation) / 100;
@@ -136,12 +170,15 @@ export const retirementRouter = createRouter({
 
     // Calculate total retirement corpus needed (at retirement date)
     // Using the 4% rule adjusted for India (3.5% withdrawal rate)
-    const finalPreRetirementMonthlyExpense = currentMonthlyExpense * Math.pow(1 + lifestyleInflation, yearsToRetirement);
-    const postRetirementMonthly = finalPreRetirementMonthlyExpense * expensePercent;
-    const annualPostRetirementExpense = postRetirementMonthly * 12;
-    const annualIncomeSources = (monthlyPension + monthlyRental) * 12;
-    const netAnnualNeed = Math.max(annualPostRetirementExpense - annualIncomeSources, 0);
-    const corpusNeeded = netAnnualNeed / 0.035; // 3.5% safe withdrawal rate
+    const corpusNeeded = computeRetirementCorpusNeeded({
+      currentMonthlyExpense,
+      lifestyleInflationPct: Number(modelData.lifestyleInflation),
+      yearsToRetirement,
+      postRetirementExpensePercent: modelData.postRetirementExpensePercent ?? 70,
+      monthlyPension,
+      rentalIncomePostRetirement: monthlyRental,
+      safeWithdrawalRate: 0.035,
+    });
     const corpusGap = Math.max(corpusNeeded - Number(fProfile.totalAssets), 0);
 
     // Monthly SIP needed to bridge corpus gap using proper FV-of-annuity formula
@@ -216,7 +253,7 @@ export const retirementRouter = createRouter({
 
       // Box-Muller transform for normal random numbers
       function normalRandom(mean: number, std: number): number {
-        const u1 = Math.random();
+        const u1 = Math.max(Math.random(), 1e-12);
         const u2 = Math.random();
         const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
         return mean + std * z;
@@ -269,9 +306,15 @@ export const retirementRouter = createRouter({
 
       // Final corpus stats
       finalCorpusValues.sort((a, b) => a - b);
-      const corpusNeeded = model
-        ? Number(model.currentMonthlyExpense) * Math.pow(1.06, yearsToRetirement) * 0.7 * 12 / 0.035
-        : monthlySavings * 12 * 25;
+      const corpusNeeded = computeRetirementCorpusNeeded({
+        currentMonthlyExpense: Number(model?.currentMonthlyExpense ?? fProfile.monthlyExpenses ?? 0),
+        lifestyleInflationPct: Number(model?.lifestyleInflation ?? 6),
+        yearsToRetirement: Math.max(retirementAge - age, 0),
+        postRetirementExpensePercent: model?.postRetirementExpensePercent ?? 70,
+        monthlyPension: Number(model?.monthlyPension ?? 0),
+        rentalIncomePostRetirement: Number(model?.rentalIncomePostRetirement ?? 0),
+        safeWithdrawalRate: 0.035,
+      });
 
       return {
         simulations: numSims,

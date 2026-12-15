@@ -8,6 +8,14 @@ import { toAbsoluteFetchRequest } from "./lib/absolute-request";
 
 const app = new Hono<{ Bindings: HttpBindings }>();
 
+app.use("*", async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "DENY");
+  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+});
+
 app.use(bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 
 // Health check endpoint (non-tRPC, for load balancers / uptime monitors)

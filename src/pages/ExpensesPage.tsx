@@ -46,7 +46,7 @@ export default function ExpensesPage() {
   const { data: existing } = trpc.expense.list.useQuery({ month: selectedMonth });
   const { data: trend } = trpc.expense.trend.useQuery({ months: 6 });
 
-  const [amounts, setAmounts] = useState<Record<string, string>>({});
+  const [draftAmounts, setDraftAmounts] = useState<Record<string, string>>({});
 
   // Sync form with server data when it loads
   const initializedMonth = useMemo(() => {
@@ -58,14 +58,15 @@ export default function ExpensesPage() {
     return { month: selectedMonth, vals };
   }, [existing, selectedMonth]);
 
-  const currentAmounts = useMemo(() => {
-    if (initializedMonth && Object.keys(amounts).length === 0) return initializedMonth.vals;
-    return amounts;
-  }, [initializedMonth, amounts]);
+  const currentAmounts = useMemo(
+    () => ({ ...(initializedMonth?.vals ?? {}), ...draftAmounts }),
+    [initializedMonth, draftAmounts],
+  );
 
   const upsertMutation = trpc.expense.upsert.useMutation({
     onSuccess: () => {
       toast.success("Expenses saved");
+      setDraftAmounts({});
       utils.expense.list.invalidate();
       utils.expense.trend.invalidate();
     },
@@ -96,7 +97,7 @@ export default function ExpensesPage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-6xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
           <PieChart className="w-6 h-6 text-[#d4a843]" />
@@ -110,11 +111,12 @@ export default function ExpensesPage() {
       {/* Month selector */}
       <div className="flex gap-2 overflow-x-auto pb-2">
         {months.map((m) => {
-          const d = new Date(m + "-01");
+          const [yearStr, monthStr] = m.split("-");
+          const d = new Date(Number(yearStr), Number(monthStr) - 1, 1);
           return (
             <button
               key={m}
-              onClick={() => { setSelectedMonth(m); setAmounts({}); }}
+              onClick={() => { setSelectedMonth(m); setDraftAmounts({}); }}
               className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
                 selectedMonth === m
                   ? "bg-[#0f1a2e] text-white"
@@ -148,7 +150,7 @@ export default function ExpensesPage() {
                       placeholder="0"
                       className="w-28 h-8 text-sm text-right"
                       value={currentAmounts[cat.key] ?? ""}
-                      onChange={(e) => setAmounts({ ...currentAmounts, [cat.key]: e.target.value })}
+                      onChange={(e) => setDraftAmounts((prev) => ({ ...prev, [cat.key]: e.target.value }))}
                     />
                   </div>
                 ))}

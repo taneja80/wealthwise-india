@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { createRouter, publicQuery } from "./middleware";
 import { ensureDbReady } from "./queries/connection";
@@ -17,6 +18,7 @@ import {
   DUMMY_PASSWORD_HASH,
   RESET_TOKEN_TTL_MS,
   buildResetUrl,
+  computePasswordFingerprint,
   generateResetToken,
   hashResetToken,
   isResetExpired,
@@ -24,10 +26,48 @@ import {
 import { isSupabaseAuthConfigured, verifySupabaseAccessToken } from "./lib/supabase-auth";
 import { linkOrCreateLocalUserFromSupabase, OAUTH_MESSAGES } from "./lib/oauth-link";
 
-const getJwtSecret = () => new TextEncoder().encode(env.jwtSecret);
+let ephemeralDevSecret: string | undefined;
 
-async function createToken(userId: number, email: string, role: string) {
-  return new SignJWT({ userId, email, role, type: "local" })
+const getJwtSecret = () => {
+  if (env.jwtSecret) {
+    return new TextEncoder().encode(env.jwtSecret);
+  }
+  if (env.isProduction) {
+    throw new Error("JWT_SECRET environment variable is required");
+  }
+  if (!ephemeralDevSecret) {
+    ephemeralDevSecret = randomBytes(32).toString("hex");
+    console.warn("[auth] JWT_SECRET is not set; using ephemeral per-process secret for dev/test");
+  }
+  return new TextEncoder().encode(ephemeralDevSecret);
+};
+
+function isUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; cause?: { code?: unknown } };
+  return e.code === "23505" || e.cause?.code === "23505";
+}
+
+export function isSessionValidForUser(
+  payload: { pwd?: string },
+  user: { passwordHash: string | null },
+): boolean {
+  return Boolean(payload.pwd) && payload.pwd === computePasswordFingerprint(user.passwordHash);
+}
+
+async function createToken(
+  userId: number,
+  email: string,
+  role: string,
+  passwordHash: string | null,
+) {
+  return new SignJWT({
+    userId,
+    email,
+    role,
+    type: "local",
+    pwd: computePasswordFingerprint(passwordHash),
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("30d")
@@ -37,7 +77,7 @@ async function createToken(userId: number, email: string, role: string) {
 export async function verifyLocalToken(token: string) {
   try {
     const { payload } = await jwtVerify(token, getJwtSecret(), { clockTolerance: 60 });
-    return payload as { userId: number; email: string; role: string; type: string };
+    return payload as { userId: number; email: string; role: string; type: string; pwd?: string };
   } catch {
     return null;
   }
@@ -78,15 +118,17 @@ async function issuePasswordResetForUser(userId: number, email: string) {
 
   const db = await ensureDbReady();
   // Invalidate outstanding unused tokens for this user before issuing a new one.
-  await db
-    .update(passwordResetTokens)
-    .set({ usedAt: new Date() })
-    .where(and(eq(passwordResetTokens.userId, userId), isNull(passwordResetTokens.usedAt)));
+  await db.transaction(async (tx) => {
+    await tx
+      .update(passwordResetTokens)
+      .set({ usedAt: new Date() })
+      .where(and(eq(passwordResetTokens.userId, userId), isNull(passwordResetTokens.usedAt)));
 
-  await db.insert(passwordResetTokens).values({
-    userId,
-    tokenHash,
-    expiresAt,
+    await tx.insert(passwordResetTokens).values({
+      userId,
+      tokenHash,
+      expiresAt,
+    });
   });
 
   const resetUrl = buildResetUrl(env.appUrl, rawToken);
@@ -127,16 +169,24 @@ export const localAuthRouter = createRouter({
         return { success: false as const, error: AUTH_MESSAGES.registerFailed };
       }
       const passwordHash = await bcrypt.hash(input.password, 12);
-      const [inserted] = await db
-        .insert(localUsers)
-        .values({
-          email: normalizedEmail,
-          passwordHash,
-          name: input.name || normalizedEmail.split("@")[0],
-        })
-        .returning({ id: localUsers.id });
-      const userId = inserted.id;
-      const token = await createToken(userId, normalizedEmail, "user");
+      let userId: number;
+      try {
+        const [inserted] = await db
+          .insert(localUsers)
+          .values({
+            email: normalizedEmail,
+            passwordHash,
+            name: input.name || normalizedEmail.split("@")[0],
+          })
+          .returning({ id: localUsers.id });
+        userId = inserted.id;
+      } catch (err) {
+        if (isUniqueViolation(err)) {
+          return { success: false as const, error: AUTH_MESSAGES.registerFailed };
+        }
+        throw err;
+      }
+      const token = await createToken(userId, normalizedEmail, "user", passwordHash);
       setLocalAuthCookie(ctx.resHeaders, ctx.req.headers, token);
       return {
         success: true as const,
@@ -166,7 +216,7 @@ export const localAuthRouter = createRouter({
         return { success: false as const, error: AUTH_MESSAGES.loginFailed };
       }
       await db.update(localUsers).set({ lastSignInAt: new Date() }).where(eq(localUsers.id, user.id));
-      const token = await createToken(user.id, user.email, user.role);
+      const token = await createToken(user.id, user.email, user.role, user.passwordHash);
       setLocalAuthCookie(ctx.resHeaders, ctx.req.headers, token);
       return {
         success: true as const,
@@ -202,7 +252,12 @@ export const localAuthRouter = createRouter({
         return { success: false as const, error: linked.error };
       }
 
-      const token = await createToken(linked.user.id, linked.user.email, linked.user.role);
+      const token = await createToken(
+        linked.user.id,
+        linked.user.email,
+        linked.user.role,
+        linked.user.passwordHash,
+      );
       setLocalAuthCookie(ctx.resHeaders, ctx.req.headers, token);
       return {
         success: true as const,
@@ -226,7 +281,7 @@ export const localAuthRouter = createRouter({
     const user = await db.query.localUsers.findFirst({
       where: eq(localUsers.id, payload.userId),
     });
-    if (!user) return null;
+    if (!user || !isSessionValidForUser(payload, user)) return null;
     return {
       id: user.id,
       email: user.email,
@@ -278,7 +333,7 @@ export const localAuthRouter = createRouter({
 
       const tokenHash = hashResetToken(input.token);
       const db = await ensureDbReady();
-      const row = await db.query.passwordResetTokens.findFirst({
+      const existing = await db.query.passwordResetTokens.findFirst({
         where: and(
           eq(passwordResetTokens.tokenHash, tokenHash),
           isNull(passwordResetTokens.usedAt),
@@ -286,21 +341,47 @@ export const localAuthRouter = createRouter({
         ),
       });
 
-      if (!row || isResetExpired(row.expiresAt)) {
+      if (!existing || isResetExpired(existing.expiresAt)) {
         return { success: false as const, error: AUTH_MESSAGES.resetInvalid };
       }
 
       const newHash = await bcrypt.hash(input.newPassword, 12);
-      await db.update(localUsers).set({ passwordHash: newHash }).where(eq(localUsers.id, row.userId));
-      await db
-        .update(passwordResetTokens)
-        .set({ usedAt: new Date() })
-        .where(eq(passwordResetTokens.id, row.id));
-      // Invalidate any other outstanding tokens for this user.
-      await db
-        .update(passwordResetTokens)
-        .set({ usedAt: new Date() })
-        .where(and(eq(passwordResetTokens.userId, row.userId), isNull(passwordResetTokens.usedAt)));
+      const updated = await db.transaction(async (tx) => {
+        const now = new Date();
+        // Atomically claim the token inside the transaction so concurrent requests cannot reuse it.
+        const [claimed] = await tx
+          .update(passwordResetTokens)
+          .set({ usedAt: now })
+          .where(
+            and(
+              eq(passwordResetTokens.tokenHash, tokenHash),
+              isNull(passwordResetTokens.usedAt),
+              gt(passwordResetTokens.expiresAt, now),
+            ),
+          )
+          .returning();
+
+        if (!claimed) {
+          return false;
+        }
+
+        await tx
+          .update(localUsers)
+          .set({ passwordHash: newHash })
+          .where(eq(localUsers.id, claimed.userId));
+
+        // Invalidate any other outstanding tokens for this user.
+        await tx
+          .update(passwordResetTokens)
+          .set({ usedAt: now })
+          .where(and(eq(passwordResetTokens.userId, claimed.userId), isNull(passwordResetTokens.usedAt)));
+
+        return true;
+      });
+
+      if (!updated) {
+        return { success: false as const, error: AUTH_MESSAGES.resetInvalid };
+      }
 
       // Force re-login with the new password.
       clearLocalAuthCookie(ctx.resHeaders, ctx.req.headers);

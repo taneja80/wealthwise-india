@@ -43,6 +43,18 @@ function checkRateLimit(key: string, maxRequests: number, windowMs: number): boo
  * Falls back to X-Real-IP, then "unknown".
  */
 export function getClientIp(headers: Headers): string {
+  // Prefer platform edge headers that clients cannot spoof.
+  const vercelForwarded = headers.get("x-vercel-forwarded-for");
+  if (vercelForwarded) {
+    const first = vercelForwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+
+  const cfConnecting = headers.get("cf-connecting-ip")?.trim();
+  if (cfConnecting) {
+    return cfConnecting;
+  }
+
   const forwarded = headers.get("x-forwarded-for");
   if (forwarded) {
     const hops = forwarded

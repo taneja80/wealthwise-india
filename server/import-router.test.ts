@@ -36,9 +36,17 @@ describe("classifyScheme", () => {
     expect(classifyScheme("HDFC Short Duration Fund").assetClass).toBe("debt");
     expect(classifyScheme("SBI Corporate Bond Fund").assetClass).toBe("debt");
     expect(classifyScheme("ICICI Banking & PSU Debt Fund").assetClass).toBe("debt");
+    expect(classifyScheme("Axis Banking and PSU Fund").assetClass).toBe("debt");
     expect(classifyScheme("Nippon Dynamic Bond Fund").assetClass).toBe("debt");
     expect(classifyScheme("HDFC Gilt Fund").assetClass).toBe("debt");
     expect(classifyScheme("Axis Credit Risk Fund").assetClass).toBe("debt");
+  });
+
+  it("classifies Banking & Financial Services equity funds as equity", () => {
+    expect(classifyScheme("ICICI Prudential Banking & Financial Services Fund").assetClass).toBe(
+      "equity",
+    );
+    expect(classifyScheme("Nippon India Banking Fund").assetClass).toBe("equity");
   });
 
   it("classifies PPF as tax-free debt", () => {
@@ -203,5 +211,22 @@ HDFC Fund - ₹1,00,000
 Axis Fund  50000`;
     const result = parseCASText(text);
     expect(result.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("does not misparse a year in scheme name before comma-separated value", () => {
+    const text = `Nifty 50 - 2026 Maturity, 50000`;
+    const result = parseCASText(text);
+    expect(result).toHaveLength(1);
+    expect(result[0].instrument).toBe("Nifty 50 - 2026 Maturity");
+    expect(result[0].currentValue).toBe(50000);
+  });
+
+  it("parses quoted Indian-formatted numbers in CSV lines", () => {
+    const text = `SBI Bluechip Fund,"1,25,000","10,000"`;
+    const result = parseCASText(text);
+    expect(result).toHaveLength(1);
+    expect(result[0].instrument).toBe("SBI Bluechip Fund");
+    expect(result[0].currentValue).toBe(125000);
+    expect(result[0].monthlySip).toBe(10000);
   });
 });

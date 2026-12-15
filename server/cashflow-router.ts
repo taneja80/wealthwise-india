@@ -14,6 +14,11 @@ export function calculateCashFlows(
   inflationScenario: string,
   goalList: Array<{ id: number; targetAmount: number; currentAmount: number; timelineYears: number; monthlyContribution: number; expectedReturn: number; name: string }>,
   retirementAge: number = 60,
+  retirementOptions?: {
+    postRetirementExpensePercent?: number;
+    monthlyPension?: number;
+    rentalIncomePostRetirement?: number;
+  },
 ) {
   const inflationRates: Record<string, number> = {
     low: 0.04,
@@ -27,6 +32,11 @@ export function calculateCashFlows(
   let currentNetWorth = totalAssets - totalLiabilities;
   const currentIncome = monthlyIncome * 12;
   const currentExpenses = monthlyExpenses * 12;
+  const postRetExpenseRatio = (retirementOptions?.postRetirementExpensePercent ?? 70) / 100;
+  const retirementRecurringIncome =
+    ((retirementOptions?.monthlyPension ?? 0) +
+      (retirementOptions?.rentalIncomePostRetirement ?? 0)) *
+    12;
 
   for (let year = 1; year <= planningHorizon; year++) {
     const currentAge = age + year;
@@ -34,8 +44,9 @@ export function calculateCashFlows(
     let yearlyExpenses = currentExpenses * Math.pow(1 + inflation, year - 1);
 
     if (currentAge >= retirementAge) {
-      yearlyIncome *= 0.3;
-      yearlyExpenses *= 0.7;
+      yearlyIncome =
+        retirementRecurringIncome > 0 ? retirementRecurringIncome : yearlyIncome * 0.3;
+      yearlyExpenses *= postRetExpenseRatio;
     }
 
     let totalGoalContribution = 0;
@@ -64,12 +75,19 @@ export function calculateCashFlows(
     // Keep reporting the full planned goal load so negative savings shows a SIP shortfall.
     const savings = available - totalGoalContribution;
 
-    const growthRate =
-      fundedGoalContribution > 0
+    const goalRate =
+      fundedGoalContribution > 0 && totalGoalContribution > 0
         ? weightedReturnSum / totalGoalContribution
         : defaultGrowthRate;
-    const netWorthGrowth = currentNetWorth * growthRate + investments;
-    currentNetWorth += netWorthGrowth;
+    const totalCapital = Math.max(0, currentNetWorth) + fundedGoalContribution;
+    const growthRate =
+      fundedGoalContribution > 0 && totalCapital > 0
+        ? (goalRate * fundedGoalContribution + defaultGrowthRate * Math.max(0, currentNetWorth)) /
+          totalCapital
+        : defaultGrowthRate;
+    const investmentReturn = currentNetWorth > 0 ? currentNetWorth * growthRate : 0;
+    const deficit = Math.min(0, available);
+    currentNetWorth += investmentReturn + investments + deficit;
 
     projections.push({
       year,
@@ -141,33 +159,46 @@ export const cashFlowRouter = createRouter({
       inflationScenario,
       formattedGoals,
       retirementAge,
+      retirementModel
+        ? {
+            postRetirementExpensePercent:
+              retirementModel.postRetirementExpensePercent ?? undefined,
+            monthlyPension: Number(retirementModel.monthlyPension ?? 0),
+            rentalIncomePostRetirement: Number(
+              retirementModel.rentalIncomePostRetirement ?? 0,
+            ),
+          }
+        : undefined,
     );
+
+    const rows = projections.map((proj) => {
+      // Sanitize goalContributions: ensure all keys are strings, all values are finite numbers
+      const safeGoalContributions: Record<string, number> = {};
+      for (const [key, val] of Object.entries(proj.goalContributions)) {
+        const sanitizedKey = String(key).slice(0, 255);
+        const numVal = Number(val);
+        if (Number.isFinite(numVal)) {
+          safeGoalContributions[sanitizedKey] = Math.round(numVal);
+        }
+      }
+      return {
+        userId: ctx.user.id,
+        year: proj.year,
+        age: proj.age,
+        income: String(proj.income),
+        expenses: String(proj.expenses),
+        savings: String(proj.savings),
+        investments: String(proj.investments),
+        netWorth: String(proj.netWorth),
+        goalContributions: safeGoalContributions,
+      };
+    });
 
     await db.transaction(async (tx) => {
       await tx.delete(cashFlowProjections).where(eq(cashFlowProjections.userId, ctx.user.id));
 
-      for (const proj of projections) {
-        // Sanitize goalContributions: ensure all keys are strings, all values are finite numbers
-        const safeGoalContributions: Record<string, number> = {};
-        for (const [key, val] of Object.entries(proj.goalContributions)) {
-          const sanitizedKey = String(key).slice(0, 255);
-          const numVal = Number(val);
-          if (Number.isFinite(numVal)) {
-            safeGoalContributions[sanitizedKey] = Math.round(numVal);
-          }
-        }
-
-        await tx.insert(cashFlowProjections).values({
-          userId: ctx.user.id,
-          year: proj.year,
-          age: proj.age,
-          income: String(proj.income),
-          expenses: String(proj.expenses),
-          savings: String(proj.savings),
-          investments: String(proj.investments),
-          netWorth: String(proj.netWorth),
-          goalContributions: safeGoalContributions,
-        });
+      if (rows.length > 0) {
+        await tx.insert(cashFlowProjections).values(rows);
       }
     });
 

@@ -45,3 +45,12 @@ export function buildResetUrl(appUrl: string, token: string): string {
   const base = appUrl.replace(/\/$/, "");
   return `${base}/reset-password?token=${encodeURIComponent(token)}`;
 }
+
+/**
+ * Deterministic fingerprint of a user's password hash (or "oauth" when passwordless).
+ * Embedded in session JWTs so resetting a password revokes all existing sessions.
+ */
+export function computePasswordFingerprint(passwordHash: string | null | undefined): string {
+  if (!passwordHash) return "oauth";
+  return createHash("sha256").update(passwordHash, "utf8").digest("hex").slice(0, 16);
+}

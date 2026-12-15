@@ -56,6 +56,10 @@ describe("formatCurrency", () => {
     expect(formatCurrency(null)).toBe("₹0");
     expect(formatCurrency(undefined)).toBe("₹0");
   });
+
+  it("places minus sign before rupee symbol on negative amounts", () => {
+    expect(formatCurrency(-50000)).toBe("-₹50,000");
+  });
 });
 
 describe("formatCompact", () => {
@@ -87,9 +91,10 @@ describe("formatCompact", () => {
     expect(formatCompact(undefined)).toBe("₹0");
   });
 
-  it("handles negative crore values", () => {
-    const result = formatCompact(-20000000);
-    expect(result).toBe("₹-2.0Cr");
+  it("handles negative compact values with leading minus sign", () => {
+    expect(formatCompact(-20000000)).toBe("-₹2.0Cr");
+    expect(formatCompact(-150000)).toBe("-₹1.5L");
+    expect(formatCompact(-500)).toBe("-₹500");
   });
 
   it("handles string input", () => {

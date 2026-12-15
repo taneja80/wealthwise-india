@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, Navigate } from "react-router";
+import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +35,7 @@ function GoogleGlyph({ className }: { className?: string }) {
 }
 
 export default function Login() {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -113,6 +115,10 @@ export default function Login() {
 
   const isPending = loginMutation.isPending || registerMutation.isPending || googlePending;
 
+  if (!authLoading && isAuthenticated) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
   const exitForgotMode = () => {
     setForgotMode("idle");
     setForgotEmail("");
@@ -166,7 +172,13 @@ export default function Login() {
           </CardHeader>
           <CardContent className="space-y-4">
             {forgotMode === "email" && (
-              <div className="space-y-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (forgotEmail) requestResetMutation.mutate({ email: forgotEmail });
+                }}
+                className="space-y-3"
+              >
                 <div className="space-y-2">
                   <Label>Email Address</Label>
                   <Input
@@ -174,20 +186,25 @@ export default function Login() {
                     placeholder="you@example.com"
                     value={forgotEmail}
                     onChange={(e) => setForgotEmail(e.target.value)}
+                    required
                   />
                 </div>
                 {forgotError && <p className="text-xs text-red-500 bg-red-50 p-2 rounded-lg">{forgotError}</p>}
                 <Button
+                  type="submit"
                   className="w-full bg-[#1a2744] hover:bg-[#1a2744]/90"
                   disabled={requestResetMutation.isPending || !forgotEmail}
-                  onClick={() => requestResetMutation.mutate({ email: forgotEmail })}
                 >
                   {requestResetMutation.isPending ? "Sending..." : "Send reset link"}
                 </Button>
-                <button onClick={exitForgotMode} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mx-auto">
+                <button
+                  type="button"
+                  onClick={exitForgotMode}
+                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mx-auto"
+                >
                   <ArrowLeft className="w-3 h-3" /> Back to Sign In
                 </button>
-              </div>
+              </form>
             )}
 
             {forgotMode === "sent" && (
@@ -331,7 +348,15 @@ export default function Login() {
                 )}
 
                 <p className="text-xs text-muted-foreground text-center">
-                  By signing in, you agree to our Terms of Service and Privacy Policy.
+                  By signing in, you agree to our{" "}
+                  <Link to="/terms" className="underline hover:text-foreground">
+                    Terms of Service
+                  </Link>{" "}
+                  and{" "}
+                  <Link to="/privacy" className="underline hover:text-foreground">
+                    Privacy Policy
+                  </Link>
+                  .
                 </p>
               </>
             )}

@@ -66,7 +66,15 @@ function n(value: string | number | null | undefined): number {
   return Number(value ?? 0);
 }
 
-export function calculateTax(income: number, slabs: TaxSlab[]): number {
+export function calculateSurchargeRate(taxableIncome: number, regime: "old" | "new"): number {
+  if (taxableIncome > 50_000_000) return regime === "old" ? 0.37 : 0.25;
+  if (taxableIncome > 20_000_000) return 0.25;
+  if (taxableIncome > 10_000_000) return 0.15;
+  if (taxableIncome > 5_000_000) return 0.1;
+  return 0;
+}
+
+function computeBaseSlabTax(income: number, slabs: TaxSlab[]): number {
   let tax = 0;
   let remaining = income;
   let prevLimit = 0;
@@ -77,8 +85,42 @@ export function calculateTax(income: number, slabs: TaxSlab[]): number {
     prevLimit = slab.limit;
     if (remaining <= 0) break;
   }
-  tax *= 1.04; // Health & Education Cess @ 4%
   return tax;
+}
+
+const SURCHARGE_THRESHOLDS = [50_000_000, 20_000_000, 10_000_000, 5_000_000] as const;
+
+function applySurchargeWithMarginalRelief(
+  income: number,
+  slabs: TaxSlab[],
+  regime: "old" | "new",
+): number {
+  const baseTax = computeBaseSlabTax(income, slabs);
+  const rate = calculateSurchargeRate(income, regime);
+  if (rate === 0) return baseTax;
+
+  let taxWithSurcharge = baseTax * (1 + rate);
+  for (const threshold of SURCHARGE_THRESHOLDS) {
+    if (income > threshold) {
+      const prevRate = calculateSurchargeRate(threshold, regime);
+      const taxAtThreshold = computeBaseSlabTax(threshold, slabs) * (1 + prevRate);
+      const maxTax = taxAtThreshold + (income - threshold);
+      taxWithSurcharge = Math.min(taxWithSurcharge, maxTax);
+      break;
+    }
+  }
+  return taxWithSurcharge;
+}
+
+export function calculateTax(
+  income: number,
+  slabs: TaxSlab[],
+  regime?: "old" | "new",
+): number {
+  const taxBeforeCess = regime
+    ? applySurchargeWithMarginalRelief(income, slabs, regime)
+    : computeBaseSlabTax(income, slabs);
+  return taxBeforeCess * 1.04; // Health & Education Cess @ 4%
 }
 
 export function calculateOldRegimeDeductions(profile: TaxProfileInput): number {
@@ -108,8 +150,20 @@ export function calculateNewRegimeTaxableIncome(annualIncome: number): number {
   return Math.max(annualIncome - NEW_STANDARD_DEDUCTION, 0);
 }
 
-export function applyRebate(tax: number, taxableIncome: number, rebateLimit: number): number {
+export function applyRebate(
+  tax: number,
+  taxableIncome: number,
+  rebateLimit: number,
+  marginalRelief = false,
+): number {
   if (taxableIncome <= rebateLimit) return 0;
+  if (marginalRelief) {
+    const baseTax = tax / 1.04;
+    const excessIncome = taxableIncome - rebateLimit;
+    if (baseTax > excessIncome) {
+      return excessIncome * 1.04;
+    }
+  }
   return tax;
 }
 
@@ -240,12 +294,12 @@ export function compareTaxRegimes(annualIncome: number, taxProfile: TaxProfileIn
   const deductions = calculateOldRegimeDeductions(taxProfile);
 
   const oldRegimeTaxable = calculateOldRegimeTaxableIncome(annualIncome, deductions, taxProfile);
-  const oldRegimeTaxRaw = calculateTax(oldRegimeTaxable, OLD_REGIME_SLABS);
-  const oldRegimeTax = applyRebate(oldRegimeTaxRaw, oldRegimeTaxable, OLD_REGIME_REBATE_LIMIT);
+  const oldRegimeTaxRaw = calculateTax(oldRegimeTaxable, OLD_REGIME_SLABS, "old");
+  const oldRegimeTax = applyRebate(oldRegimeTaxRaw, oldRegimeTaxable, OLD_REGIME_REBATE_LIMIT, false);
 
   const newRegimeTaxable = calculateNewRegimeTaxableIncome(annualIncome);
-  const newRegimeTaxRaw = calculateTax(newRegimeTaxable, NEW_REGIME_SLABS);
-  const newRegimeTax = applyRebate(newRegimeTaxRaw, newRegimeTaxable, NEW_REGIME_REBATE_LIMIT);
+  const newRegimeTaxRaw = calculateTax(newRegimeTaxable, NEW_REGIME_SLABS, "new");
+  const newRegimeTax = applyRebate(newRegimeTaxRaw, newRegimeTaxable, NEW_REGIME_REBATE_LIMIT, true);
 
   const oldRegimeEffectiveRate = annualIncome > 0 ? (oldRegimeTax / annualIncome) * 100 : 0;
   const newRegimeEffectiveRate = annualIncome > 0 ? (newRegimeTax / annualIncome) * 100 : 0;

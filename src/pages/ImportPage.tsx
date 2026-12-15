@@ -55,6 +55,15 @@ const assetClassNames: Record<string, string> = {
   international: "International",
 };
 
+const ASSET_CLASS_DEFAULTS: Record<AssetClass, { expectedReturn: number; taxTreatment: TaxTreatment; riskScore: number }> = {
+  equity: { expectedReturn: 12, taxTreatment: "equity_ltcg", riskScore: 6 },
+  debt: { expectedReturn: 7, taxTreatment: "debt_ltcg", riskScore: 3 },
+  gold: { expectedReturn: 8, taxTreatment: "gold_ltcg", riskScore: 5 },
+  real_estate: { expectedReturn: 10, taxTreatment: "real_estate_ltcg", riskScore: 5 },
+  liquid: { expectedReturn: 4, taxTreatment: "debt_interest", riskScore: 1 },
+  international: { expectedReturn: 11, taxTreatment: "debt_ltcg", riskScore: 7 },
+};
+
 type AssetClass = (typeof ASSET_CLASS_VALUES)[number];
 type TaxTreatment = (typeof TAX_TREATMENT_VALUES)[number];
 
@@ -113,6 +122,11 @@ export default function ImportPage() {
       setImportedCount(data.imported);
       setStep("done");
       utils.asset.listHoldings.invalidate();
+      utils.asset.projectByAssetClass.invalidate();
+      utils.asset.portfolioHealth.invalidate();
+      utils.asset.getEfficientFrontier.invalidate();
+      utils.allocation.compareToHoldings.invalidate();
+      utils.goals.trackProgress.invalidate();
     },
     onError: (err) => {
       toast.error(err.message);
@@ -145,7 +159,20 @@ export default function ImportPage() {
 
   const updateRow = (index: number, field: string, value: string) => {
     setPreview((prev) =>
-      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
+      prev.map((row, i) => {
+        if (i !== index) return row;
+        if (field === "assetClass" && isAssetClass(value)) {
+          const defaults = ASSET_CLASS_DEFAULTS[value];
+          return {
+            ...row,
+            assetClass: value,
+            expectedReturn: defaults.expectedReturn,
+            taxTreatment: defaults.taxTreatment,
+            riskScore: defaults.riskScore,
+          };
+        }
+        return { ...row, [field]: value };
+      }),
     );
   };
 
@@ -162,7 +189,7 @@ export default function ImportPage() {
   const hasHoldings = existingCount > 0 || step === "done";
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-5xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
           <div>

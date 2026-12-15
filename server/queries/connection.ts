@@ -22,7 +22,7 @@ function createDrizzle() {
 
   pool = new Pool({
     connectionString,
-    max: isServerless ? 1 : 10,
+    max: isServerless ? 3 : 10,
     idleTimeoutMillis: isServerless ? 5_000 : 30_000,
     connectionTimeoutMillis: 10_000,
     // PgBouncer transaction mode does not support prepared statements.
@@ -30,6 +30,10 @@ function createDrizzle() {
     connectionString.includes("pgbouncer=true")
       ? { allowExitOnIdle: isServerless }
       : {}),
+  });
+
+  pool.on("error", (err) => {
+    console.error("[db] Idle pool client error:", err.message);
   });
 
   const db = drizzle(pool, { schema: fullSchema });

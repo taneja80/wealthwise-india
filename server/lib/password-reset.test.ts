@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   AUTH_MESSAGES,
   buildResetUrl,
+  computePasswordFingerprint,
   generateResetToken,
   hashResetToken,
   isResetExpired,
   resetTokenHashesEqual,
 } from "./password-reset";
+import { isSessionValidForUser } from "../local-auth-router";
 
 describe("password-reset helpers", () => {
   it("generates unique high-entropy tokens", () => {
@@ -42,5 +44,16 @@ describe("password-reset helpers", () => {
     expect(AUTH_MESSAGES.resetRequested.toLowerCase()).toContain("if an account exists");
     expect(AUTH_MESSAGES.registerFailed.toLowerCase()).not.toContain("already exists");
     expect(AUTH_MESSAGES.loginFailed.toLowerCase()).toContain("invalid email or password");
+  });
+
+  it("computes password fingerprints and invalidates sessions after password change", () => {
+    const fp1 = computePasswordFingerprint("hash-old");
+    const fp2 = computePasswordFingerprint("hash-new");
+    expect(fp1).not.toEqual(fp2);
+    expect(computePasswordFingerprint(null)).toBe("oauth");
+
+    expect(isSessionValidForUser({ pwd: fp1 }, { passwordHash: "hash-old" })).toBe(true);
+    expect(isSessionValidForUser({ pwd: fp1 }, { passwordHash: "hash-new" })).toBe(false);
+    expect(isSessionValidForUser({}, { passwordHash: "hash-old" })).toBe(false);
   });
 });

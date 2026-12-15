@@ -12,7 +12,7 @@ A comprehensive personal finance and investment management app built for Indian 
 4. [Asset Portfolio Management](#asset-portfolio-management)
 5. [Cash Flow Projections](#cash-flow-projections)
 6. [Retirement Planning](#retirement-planning)
-7. [Tax Optimization](#tax-optimization)
+7. [Tax Optimization (FY 2025–26)](#tax-optimization-fy-202526)
 8. [Mutual Fund Search](#mutual-fund-search)
 9. [SIP & EMI Calculators](#sip--emi-calculators)
 10. [AI Chat Assistant](#ai-chat-assistant)
@@ -98,7 +98,7 @@ The app tracks whether you're **Ahead**, **On Track**, **Behind**, or **At Risk*
 
 ### Portfolio Overview
 - View all holdings by asset class (equity, debt, gold, real estate, liquid, international)
-- Per-holding: instrument name, quantity, buy price, current value, unrealized P&L
+- Per-holding: instrument name, units, current value, monthly SIP, expected return, tax treatment
 
 ### Portfolio Health Check (Key Feature)
 - **Weighted Portfolio Return** — Blended expected return across all holdings
@@ -193,7 +193,7 @@ Standard deduction: ₹50,000 | Section 87A rebate: income ≤ ₹5L
 ## Mutual Fund Search
 
 - Search AMFI database of Indian mutual funds
-- View fund details: category, NAV, expense ratio, returns
+- View fund details: category, NAV, and historical returns (1D–5Y)
 - Compare funds side by side
 
 ---
@@ -276,11 +276,11 @@ Standard deduction: ₹50,000 | Section 87A rebate: income ≤ ₹5L
 # Install dependencies
 npm install
 
-# Set up database
-npm run db:migrate
-
-# Start development server
+# Start development server (auto-starts local embedded Postgres & applies migrations)
 npm run dev
+
+# Or push schema migrations to an external DATABASE_URL:
+npm run db:migrate
 
 # Run tests
 npm test

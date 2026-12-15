@@ -16,7 +16,10 @@ let browserClient: SupabaseClient | null = null;
 
 /**
  * Browser Supabase client for Google OAuth only.
- * Sessions are not persisted here — the app issues its own `local_sid` cookie after `/auth/callback`.
+ * `persistSession: true` is required so `@supabase/auth-js` stores the PKCE
+ * `code_verifier` in `localStorage` across the full-page Google redirect;
+ * `/auth/callback` calls `signOut({ scope: "local" })` immediately after
+ * `completeOAuth` establishes the app `local_sid` cookie.
  */
 export function getBrowserSupabase(): SupabaseClient | null {
   const cfg = readPublicSupabaseConfig();
@@ -25,7 +28,7 @@ export function getBrowserSupabase(): SupabaseClient | null {
     browserClient = createClient(cfg.url, cfg.anonKey, {
       auth: {
         flowType: "pkce",
-        persistSession: false,
+        persistSession: true,
         autoRefreshToken: false,
         detectSessionInUrl: false,
       },

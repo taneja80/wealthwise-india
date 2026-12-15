@@ -4,7 +4,7 @@
  * Extra CLI args (e.g. --port 7100 --host) are forwarded to Vite.
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import "dotenv/config";
 
 const EMBEDDED_URL = "postgresql://wealthwise:wealthwise@localhost:5544/wealthwise";
@@ -13,6 +13,23 @@ const isEmbedded = !process.env.DATABASE_URL || process.env.DATABASE_URL === EMB
 let pg = null;
 
 if (isEmbedded) {
+  // Remove a stale postmaster.pid left behind by an unclean shutdown —
+  // Postgres refuses to start while it exists and the recorded PID is dead.
+  const pidFile = "./.pgdata/postmaster.pid";
+  if (existsSync(pidFile)) {
+    const pid = Number(readFileSync(pidFile, "utf8").split("\n")[0].trim());
+    let alive = false;
+    if (pid) {
+      try {
+        process.kill(pid, 0);
+        alive = true;
+      } catch {
+        alive = false;
+      }
+    }
+    if (!alive) rmSync(pidFile, { force: true });
+  }
+
   const { default: EmbeddedPostgres } = await import("embedded-postgres");
   pg = new EmbeddedPostgres({
     databaseDir: "./.pgdata",

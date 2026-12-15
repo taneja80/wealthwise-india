@@ -176,6 +176,11 @@ function computeSIPForGap(shortfall: number, returnRate: number, years: number):
   return shortfall / (((Math.pow(1 + r, n) - 1) / r) * (1 + r));
 }
 
+/** Inflation rate used for goal targets — matches server goals-router. */
+function getGoalInflationRate(category: string): number {
+  return category === "education" ? 0.1 : 0.06;
+}
+
 /** Required monthly SIP to hit target from current savings at expected return. */
 function computeRequiredMonthlySIP(
   target: number,
@@ -247,10 +252,13 @@ export default function GoalsPage() {
     { enabled: !!user },
   );
 
-  // Milestone toasts — show once per session per milestone
+  // Milestone toasts — seed existing milestones on initial load without spamming,
+  // then celebrate newly crossed milestones after edits.
   const shownMilestones = useRef<Set<string>>(new Set());
+  const milestonesInitializedRef = useRef(false);
   useEffect(() => {
     if (!goals) return;
+    const isInitial = !milestonesInitializedRef.current;
     for (const goal of goals) {
       const progress = Number(goal.targetAmount) > 0
         ? (Number(goal.currentAmount) / Number(goal.targetAmount)) * 100
@@ -259,14 +267,17 @@ export default function GoalsPage() {
         const key = `${goal.id}-${milestone}`;
         if (progress >= milestone && !shownMilestones.current.has(key)) {
           shownMilestones.current.add(key);
-          if (milestone === 100) {
-            toast.success(`🎉 "${goal.name}" is fully funded!`);
-          } else {
-            toast.success(`🏆 "${goal.name}" has reached ${milestone}% of target!`);
+          if (!isInitial) {
+            if (milestone === 100) {
+              toast.success(`🎉 "${goal.name}" is fully funded!`);
+            } else {
+              toast.success(`🏆 "${goal.name}" has reached ${milestone}% of target!`);
+            }
           }
         }
       }
     }
+    milestonesInitializedRef.current = true;
   }, [goals]);
 
   const createGoal = trpc.goals.create.useMutation({
@@ -384,14 +395,18 @@ export default function GoalsPage() {
     }
   };
 
+  const previewYears = Number(formData.timelineYears) || 0;
+  const previewNominalTarget = Number(formData.targetAmount) || 0;
+  const inflatedPreviewTarget = Math.round(
+    previewNominalTarget * Math.pow(1 + getGoalInflationRate(formData.category), previewYears),
+  );
   const liveRequiredSIP = computeRequiredMonthlySIP(
-    Number(formData.targetAmount) || 0,
+    inflatedPreviewTarget,
     Number(formData.currentAmount) || 0,
-    Number(formData.timelineYears) || 0,
+    previewYears,
     Number(formData.expectedReturn) || 0,
   );
-  const canShowSIPPreview =
-    Number(formData.targetAmount) > 0 && Number(formData.timelineYears) > 0;
+  const canShowSIPPreview = previewNominalTarget > 0 && previewYears > 0;
   const goalPendingDelete = goals?.find((g) => g.id === deleteGoalId);
 
   if (isLoading) {
@@ -588,7 +603,7 @@ export default function GoalsPage() {
                             <span className="text-xs font-normal text-muted-foreground">/mo</span>
                           </p>
                           <p className="text-xs text-muted-foreground mt-0.5">
-                            To reach {formatCompact(Number(formData.targetAmount))} in {formData.timelineYears} years at {formData.expectedReturn || 0}%
+                            Inflation-adjusted target: {formatCompact(inflatedPreviewTarget)} in {formData.timelineYears} years at {formData.expectedReturn || 0}%
                           </p>
                         </div>
                         <Button
@@ -1016,8 +1031,13 @@ export default function GoalsPage() {
         const shortfall = gt.shortfall;
         const requiredSIP = gt.requiredMonthlySIP;
         const currentSIP = Number(goal.monthlyContribution);
-        const lumpsumNeeded = computeLumpsumNeeded(shortfall, alloc.expectedReturn, years);
-        void computeSIPForGap(shortfall, alloc.expectedReturn, years);
+        const fvOfCurrent = Number(goal.currentAmount) * Math.pow(1 + alloc.expectedReturn / 100, years);
+        const lumpsumOnlyNeeded = computeLumpsumNeeded(
+          Math.max(0, gt.inflationAdjustedTarget - fvOfCurrent),
+          alloc.expectedReturn,
+          years,
+        );
+        const hybridLumpsumNeeded = computeLumpsumNeeded(shortfall, alloc.expectedReturn, years);
         const Icon = categoryIcons[goal.category] || Target;
         const colorClass = categoryColors[goal.category] || categoryColors.other;
 
@@ -1139,7 +1159,7 @@ export default function GoalsPage() {
                         <p className="text-xs text-muted-foreground">Invest a lump sum today and let it compound</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-lg font-bold text-blue-600">{formatCompact(lumpsumNeeded)}</p>
+                        <p className="text-lg font-bold text-blue-600">{formatCompact(lumpsumOnlyNeeded)}</p>
                         <p className="text-xs text-muted-foreground">needed today</p>
                       </div>
                     </div>
@@ -1147,7 +1167,7 @@ export default function GoalsPage() {
                       size="sm"
                       variant="outline"
                       className="w-full gap-2"
-                      onClick={() => goToSIPCalc({ sip: 0, lumpsum: Math.round(lumpsumNeeded) })}
+                      onClick={() => goToSIPCalc({ sip: 0, lumpsum: Math.round(lumpsumOnlyNeeded) })}
                     >
                       <Calculator className="w-3.5 h-3.5" />
                       Plan this Lumpsum in Calculator
@@ -1165,14 +1185,14 @@ export default function GoalsPage() {
                         </div>
                         <div className="text-right">
                           <p className="text-sm font-bold text-[#d4a843]">{formatCurrency(currentSIP)}/mo</p>
-                          <p className="text-xs font-semibold text-[#d4a843]">+ {formatCompact(lumpsumNeeded)} lumpsum</p>
+                          <p className="text-xs font-semibold text-[#d4a843]">+ {formatCompact(hybridLumpsumNeeded)} lumpsum</p>
                         </div>
                       </div>
                       <Button
                         size="sm"
                         variant="outline"
                         className="w-full border-[#d4a843]/40 text-[#d4a843] hover:bg-[#d4a843]/10 gap-2"
-                        onClick={() => goToSIPCalc({ sip: currentSIP, lumpsum: Math.round(lumpsumNeeded) })}
+                        onClick={() => goToSIPCalc({ sip: currentSIP, lumpsum: Math.round(hybridLumpsumNeeded) })}
                       >
                         <Calculator className="w-3.5 h-3.5" />
                         Explore Hybrid in Calculator
