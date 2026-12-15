@@ -11,6 +11,11 @@ import {
   jsonb,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type {
+  ContributionPlanConfig,
+  RetirementDestination,
+  RetirementReserve,
+} from "@contracts/retirement-planner";
 
 // ---- Enums ----
 export const roleEnum = pgEnum("role", ["user", "admin"]);
@@ -257,6 +262,9 @@ export const retirementModels = pgTable("retirement_models", {
   desiredCorpus: decimal("desiredCorpus", { precision: 15, scale: 2 }).default("0"),
   monthlyPension: decimal("monthlyPension", { precision: 12, scale: 2 }).default("0"),
   rentalIncomePostRetirement: decimal("rentalIncomePostRetirement", { precision: 12, scale: 2 }).default("0"),
+  carveOutReserves: jsonb("carveOutReserves").$type<RetirementReserve[]>(),
+  contributionPlan: jsonb("contributionPlan").$type<ContributionPlanConfig>(),
+  destinationScenarios: jsonb("destinationScenarios").$type<RetirementDestination[]>(),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
 });

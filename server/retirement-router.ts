@@ -1,9 +1,60 @@
 import { z } from "zod";
 import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { retirementModels, userProfiles, financialProfiles } from "@db/schema";
+import { retirementModels, userProfiles, financialProfiles, assetHoldings } from "@db/schema";
 import { eq } from "drizzle-orm";
 import { safeDecimal } from "./lib/validation";
+import { getINRRates } from "./currency-router";
+import {
+  buildStreamsFromHoldings,
+  DEFAULT_RETIREMENT_RESERVES,
+  getDefaultDestinations,
+  runMultiLocationRetirementPlan,
+  summarizeExistingHoldingsSplit,
+  type ContributionPlanConfig,
+  type RetirementDestination,
+  type RetirementReserve,
+} from "@contracts/retirement-planner";
+
+const reserveSchema = z.object({
+  id: z.string().min(1).max(60),
+  name: z.string().trim().min(1).max(120),
+  category: z.enum(["medical", "education", "housing", "relocation", "legacy", "other"]),
+  amountInr: z.number().finite().min(0).max(1e11),
+  inflateToRetirement: z.boolean(),
+  inflationRatePct: z.number().finite().min(0).max(25),
+});
+
+const contributionStreamSchema = z.object({
+  id: z.string().min(1).max(60),
+  name: z.string().trim().min(1).max(120),
+  currency: z.string().trim().min(3).max(8),
+  monthlyAmount: z.number().finite().min(0).max(1e9),
+  annualStepUpPct: z.number().finite().min(-10).max(50),
+  expectedReturnPct: z.number().finite().min(0).max(40),
+});
+
+const contributionPlanSchema = z.object({
+  inrDepreciationPct: z.number().finite().min(-5).max(15),
+  existingInrReturnPct: z.number().finite().min(0).max(30),
+  existingForeignReturnPct: z.number().finite().min(0).max(30),
+  streams: z.array(contributionStreamSchema).max(12),
+});
+
+const destinationSchema = z.object({
+  id: z.string().min(1).max(60),
+  name: z.string().trim().min(1).max(120),
+  countryCode: z.string().trim().min(2).max(8),
+  currency: z.string().trim().min(3).max(8),
+  housingMode: z.enum(["owned", "renting"]),
+  monthlyLivingBudget: z.number().finite().min(0).max(1e8),
+  monthlyRentBudget: z.number().finite().min(0).max(1e8),
+  localInflationPct: z.number().finite().min(0).max(25),
+  effectiveTaxRatePct: z.number().finite().min(0).max(60),
+  portfolioYieldPct: z.number().finite().min(0).max(20),
+  capitalGrowthPct: z.number().finite().min(0).max(25),
+  monthlyOtherIncome: z.number().finite().min(0).max(1e8),
+});
 
 /**
  * Compute target retirement corpus at retirement age using a safe withdrawal rate.
@@ -331,5 +382,151 @@ export const retirementRouter = createRouter({
           (finalCorpusValues.filter((v) => v >= corpusNeeded).length / numSims) * 100
         ),
       };
+    }),
+
+  getMultiLocationPlan: authedQuery.query(async ({ ctx }) => {
+    const db = getDb();
+    const [model, uProfile, fProfile, holdings, inrRates] = await Promise.all([
+      db.query.retirementModels.findFirst({ where: eq(retirementModels.userId, ctx.user.id) }),
+      db.query.userProfiles.findFirst({ where: eq(userProfiles.userId, ctx.user.id) }),
+      db.query.financialProfiles.findFirst({ where: eq(financialProfiles.userId, ctx.user.id) }),
+      db.query.assetHoldings.findMany({ where: eq(assetHoldings.userId, ctx.user.id) }),
+      getINRRates(),
+    ]);
+
+    if (!uProfile || !fProfile) return null;
+
+    const currentAge = uProfile.age;
+    const retirementAge = model?.retirementAge ?? 60;
+    const lifeExpectancy = model?.lifeExpectancy ?? 85;
+    const holdingsSplit = summarizeExistingHoldingsSplit(
+      holdings,
+      Number(fProfile.totalAssets ?? 0),
+    );
+    const suggestedStreams = buildStreamsFromHoldings(holdings, inrRates);
+    const fallbackMonthlySavings = Math.max(
+      Number(fProfile.monthlyIncome) - Number(fProfile.monthlyExpenses),
+      0,
+    );
+    const starterStreams =
+      suggestedStreams.length > 0
+        ? suggestedStreams
+        : fallbackMonthlySavings > 0
+          ? [
+              {
+                id: "stream-savings-1",
+                name: "Monthly Retirement SIP (INR)",
+                currency: "INR",
+                monthlyAmount: Math.round(fallbackMonthlySavings),
+                annualStepUpPct: 5,
+                expectedReturnPct: 11,
+              },
+            ]
+          : [];
+
+    const savedReserves = model?.carveOutReserves;
+    const savedPlan = model?.contributionPlan;
+    const savedDestinations = model?.destinationScenarios;
+
+    const isCustomized = Boolean(
+      (savedReserves && savedReserves.length > 0) ||
+        savedPlan ||
+        (savedDestinations && savedDestinations.length > 0),
+    );
+
+    const carveOutReserves: RetirementReserve[] =
+      savedReserves && savedReserves.length > 0
+        ? savedReserves
+        : DEFAULT_RETIREMENT_RESERVES.map((r) => ({ ...r }));
+
+    const contributionPlan: ContributionPlanConfig = savedPlan ?? {
+      inrDepreciationPct: 3.5,
+      existingInrReturnPct: holdingsSplit.weightedInrReturnPct,
+      existingForeignReturnPct: holdingsSplit.weightedForeignReturnPct,
+      streams: starterStreams,
+    };
+
+    const destinationScenarios: RetirementDestination[] =
+      savedDestinations && savedDestinations.length > 0
+        ? savedDestinations
+        : getDefaultDestinations(uProfile.residenceCountry);
+
+    const analysis = runMultiLocationRetirementPlan({
+      currentAge,
+      retirementAge,
+      lifeExpectancy,
+      existingInrAssetsInr: holdingsSplit.existingInrAssetsInr,
+      existingForeignAssetsInr: holdingsSplit.existingForeignAssetsInr,
+      inrRates,
+      contributionPlan,
+      reserves: carveOutReserves,
+      destinations: destinationScenarios,
+    });
+
+    return {
+      currentAge,
+      retirementAge,
+      lifeExpectancy,
+      residenceCountry: uProfile.residenceCountry,
+      inrRates,
+      isCustomized,
+      holdingsSplit,
+      suggestedStreams,
+      carveOutReserves,
+      contributionPlan,
+      destinationScenarios,
+      analysis,
+    };
+  }),
+
+  saveMultiLocationPlan: authedQuery
+    .input(
+      z.object({
+        retirementAge: z.number().int().min(40).max(75).optional(),
+        lifeExpectancy: z.number().int().min(60).max(100).optional(),
+        carveOutReserves: z.array(reserveSchema).max(12),
+        contributionPlan: contributionPlanSchema,
+        destinationScenarios: z.array(destinationSchema).min(1).max(4),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const db = getDb();
+      await db.transaction(async (tx) => {
+        const existing = await tx.query.retirementModels.findFirst({
+          where: eq(retirementModels.userId, ctx.user.id),
+        });
+        const patch: {
+          carveOutReserves: RetirementReserve[];
+          contributionPlan: ContributionPlanConfig;
+          destinationScenarios: RetirementDestination[];
+          retirementAge?: number;
+          lifeExpectancy?: number;
+          updatedAt: Date;
+        } = {
+          carveOutReserves: input.carveOutReserves,
+          contributionPlan: input.contributionPlan,
+          destinationScenarios: input.destinationScenarios,
+          ...(input.retirementAge !== undefined ? { retirementAge: input.retirementAge } : {}),
+          ...(input.lifeExpectancy !== undefined ? { lifeExpectancy: input.lifeExpectancy } : {}),
+          updatedAt: new Date(),
+        };
+
+        if (existing) {
+          await tx
+            .update(retirementModels)
+            .set(patch)
+            .where(eq(retirementModels.userId, ctx.user.id));
+        } else {
+          const fProfile = await tx.query.financialProfiles.findFirst({
+            where: eq(financialProfiles.userId, ctx.user.id),
+          });
+          await tx.insert(retirementModels).values({
+            userId: ctx.user.id,
+            currentMonthlyExpense: String(fProfile?.monthlyExpenses ?? "0"),
+            ...patch,
+          });
+        }
+      });
+      return { success: true as const };
     }),
 });

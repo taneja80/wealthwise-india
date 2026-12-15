@@ -330,6 +330,54 @@ export const exportRouter = createRouter({
           ],
         ),
       );
+      if (retirement.carveOutReserves && retirement.carveOutReserves.length > 0) {
+        sections.push("\n--- RETIREMENT CARVE-OUT RESERVES ---");
+        sections.push(
+          toCsv(
+            ["Name", "Category", "Amount Today (INR)", "Inflate To Retirement", "Inflation Rate (%)"],
+            retirement.carveOutReserves.map((r) => [
+              r.name,
+              r.category,
+              r.amountInr,
+              r.inflateToRetirement,
+              r.inflationRatePct,
+            ]),
+          ),
+        );
+      }
+      if (retirement.destinationScenarios && retirement.destinationScenarios.length > 0) {
+        sections.push("\n--- RETIREMENT DESTINATIONS ---");
+        sections.push(
+          toCsv(
+            [
+              "Destination",
+              "Country",
+              "Currency",
+              "Housing Mode",
+              "Monthly Living (Local)",
+              "Monthly Rent (Local)",
+              "Local CPI (%)",
+              "Effective Tax (%)",
+              "Yield (%)",
+              "Capital Growth (%)",
+              "Monthly Other Income (Local)",
+            ],
+            retirement.destinationScenarios.map((d) => [
+              d.name,
+              d.countryCode,
+              d.currency,
+              d.housingMode,
+              d.monthlyLivingBudget,
+              d.monthlyRentBudget,
+              d.localInflationPct,
+              d.effectiveTaxRatePct,
+              d.portfolioYieldPct,
+              d.capitalGrowthPct,
+              d.monthlyOtherIncome,
+            ]),
+          ),
+        );
+      }
     }
 
     // --- Recurring Transactions ---
