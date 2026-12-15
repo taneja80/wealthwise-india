@@ -5,12 +5,34 @@ import { chatMessages, userProfiles, financialProfiles, goals as goalsTable, ass
 import { eq, sql } from "drizzle-orm";
 import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
 import { generateChatCompletion } from "./lib/llm";
+import { computePortfolioAnalytics } from "./lib/portfolio-analytics";
 
 function buildFinancialContext(
-  profile: { age: number; profession: string | null; familyStatus: string | null; dependents: number | null } | undefined,
+  profile: {
+    age: number;
+    profession: string | null;
+    familyStatus: string | null;
+    dependents: number | null;
+    residencyStatus?: string | null;
+    residenceCountry?: string | null;
+    displayCurrency?: string | null;
+  } | undefined,
   financial: { monthlyIncome: string; monthlyExpenses: string; emergencyFund: string | null; totalAssets: string | null; totalLiabilities: string | null; inflationScenario: string | null; planningHorizon: number | null } | undefined,
   userGoals: Array<{ name: string; category: string; targetAmount: string; currentAmount: string | null; timelineYears: number; monthlyContribution: string | null; expectedReturn: string | null }>,
-  holdings: Array<{ assetClass: string; instrument: string; currentValue: string; monthlySip: string | null }>,
+  holdings: Array<{
+    id: number;
+    assetClass: string;
+    instrument: string;
+    currentValue: string;
+    monthlySip: string | null;
+    expectedReturn: string;
+    currency?: string | null;
+    investedAmount?: string | null;
+    platform?: string | null;
+    country?: string | null;
+    accountType?: string | null;
+    terPercent?: string | null;
+  }>,
 ): string {
   if (!profile && !financial && userGoals.length === 0 && holdings.length === 0) {
     return "";
@@ -19,7 +41,9 @@ function buildFinancialContext(
   const parts: string[] = ["\n\n--- USER'S FINANCIAL CONTEXT (use this to personalize advice) ---"];
 
   if (profile) {
-    parts.push(`Profile: ${profile.age} years old, ${profile.profession ?? "not specified"}, ${profile.familyStatus ?? "single"}, ${profile.dependents ?? 0} dependents.`);
+    const residency = profile.residencyStatus ? `, residency: ${profile.residencyStatus} (${profile.residenceCountry ?? "IN"})` : "";
+    const disp = profile.displayCurrency ? `, preferred currency: ${profile.displayCurrency}` : "";
+    parts.push(`Profile: ${profile.age} years old, ${profile.profession ?? "not specified"}, ${profile.familyStatus ?? "single"}, ${profile.dependents ?? 0} dependents${residency}${disp}.`);
   }
 
   if (financial) {
@@ -49,6 +73,17 @@ function buildFinancialContext(
       .map(([cls, val]) => `${cls}: ₹${val.toLocaleString("en-IN")} (${totalValue > 0 ? Math.round((val / totalValue) * 100) : 0}%)`)
       .join(", ");
     parts.push(`Portfolio: ₹${totalValue.toLocaleString("en-IN")} total, ₹${totalSip.toLocaleString("en-IN")}/mo SIP. Allocation: ${allocStr}. ${holdings.length} holdings.`);
+    const analytics = computePortfolioAnalytics(holdings);
+    if (analytics.byCurrency.length > 0) {
+      const ccyStr = analytics.byCurrency.map((c) => `${c.currency} ${c.pct}%`).join(", ");
+      parts.push(`Currency exposure: ${ccyStr}. Repatriable: ${analytics.repatriability.repatriablePct}%, India Domestic: ${analytics.repatriability.indiaDomesticPct}%, Pension: ${analytics.repatriability.lockedPensionPct}%.`);
+    }
+    if (analytics.summary.totalInvestedInr > 0) {
+      parts.push(`Cost basis tracked (${analytics.summary.costBasisCoveragePct}% of holdings): Unrealized P&L ₹${analytics.summary.unrealizedGainInr.toLocaleString("en-IN")} (${analytics.summary.unrealizedGainPct}%).`);
+    }
+    if (analytics.fees.weightedTerPct !== null) {
+      parts.push(`Weighted TER: ${analytics.fees.weightedTerPct}% (${analytics.fees.highFeeHoldings.length} high-fee >=1% holdings, est. 10y fee drag ₹${analytics.fees.tenYearFeeDragInr.toLocaleString("en-IN")}).`);
+    }
   }
 
   parts.push("--- END CONTEXT ---");

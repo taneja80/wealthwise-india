@@ -115,6 +115,9 @@ export const userProfiles = pgTable("user_profiles", {
   familyStatus: familyStatusEnum("familyStatus").default("single"),
   dependents: integer("dependents").default(0),
   city: varchar("city", { length: 255 }),
+  residencyStatus: varchar("residencyStatus", { length: 20 }).default("resident").notNull(),
+  residenceCountry: varchar("residenceCountry", { length: 8 }).default("IN").notNull(),
+  displayCurrency: varchar("displayCurrency", { length: 8 }).default("INR").notNull(),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
 });
@@ -205,6 +208,15 @@ export const assetHoldings = pgTable("asset_holdings", {
   lastPrice: decimal("lastPrice", { precision: 15, scale: 4 }),
   priceCurrency: varchar("priceCurrency", { length: 8 }),
   priceDate: varchar("priceDate", { length: 20 }),
+  // Phase 1: multi-currency, cost basis, platform, jurisdiction & fees
+  currency: varchar("currency", { length: 8 }).default("INR").notNull(),
+  nativeCurrentValue: decimal("nativeCurrentValue", { precision: 15, scale: 2 }),
+  investedAmount: decimal("investedAmount", { precision: 15, scale: 2 }),
+  nativeInvestedAmount: decimal("nativeInvestedAmount", { precision: 15, scale: 2 }),
+  platform: varchar("platform", { length: 80 }),
+  country: varchar("country", { length: 8 }).default("IN").notNull(),
+  accountType: varchar("accountType", { length: 20 }).default("resident").notNull(),
+  terPercent: decimal("terPercent", { precision: 5, scale: 3 }),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
 });

@@ -6,6 +6,9 @@ import {
   formatPercent,
   parseFormattedNumber,
   formatCompactWithFull,
+  convertFromINR,
+  formatMoney,
+  formatMoneyCompact,
 } from "./format";
 
 describe("formatNumber", () => {
@@ -147,5 +150,27 @@ describe("parseFormattedNumber", () => {
 
   it("handles decimal values", () => {
     expect(parseFormattedNumber("1,234.56")).toBe(1234.56);
+  });
+});
+
+describe("multi-currency formatting", () => {
+  it("converts INR to target currencies using inrPerUnit rates", () => {
+    const rates = { INR: 1, HKD: 12, USD: 84 };
+    expect(convertFromINR(1_200_000, "HKD", rates)).toBe(100_000);
+    expect(convertFromINR(840_000, "USD", rates)).toBe(10_000);
+    expect(convertFromINR(500_000, "INR", rates)).toBe(500_000);
+  });
+
+  it("formats full money amounts with proper locale grouping and minus sign", () => {
+    expect(formatMoney(100_000, "INR")).toBe("₹1,00,000");
+    expect(formatMoney(100_000, "USD")).toBe("$100,000");
+    expect(formatMoney(-12_500, "HKD")).toBe("-HK$12,500");
+  });
+
+  it("formats compact money with Cr/L for INR and M/K for foreign currencies", () => {
+    expect(formatMoneyCompact(15_000_000, "INR")).toBe("₹1.5Cr");
+    expect(formatMoneyCompact(15_000_000, "HKD")).toBe("HK$15.0M");
+    expect(formatMoneyCompact(-250_000, "USD")).toBe("-$250.0K");
+    expect(formatMoneyCompact(2_500_000_000, "THB")).toBe("฿2.5B");
   });
 });

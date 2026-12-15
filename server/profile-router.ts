@@ -22,10 +22,18 @@ export const profileRouter = createRouter({
         familyStatus: z.enum(["single", "married", "married_with_children", "retired"]),
         dependents: z.number().min(0).max(20).default(0),
         city: z.string().max(255).optional(),
+        residencyStatus: z.enum(["resident", "nri", "rnor", "oci"]).optional(),
+        residenceCountry: z.string().min(2).max(8).optional(),
+        displayCurrency: z.string().length(3).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      const normalized = {
+        ...input,
+        ...(input.residenceCountry ? { residenceCountry: input.residenceCountry.toUpperCase() } : {}),
+        ...(input.displayCurrency ? { displayCurrency: input.displayCurrency.toUpperCase() } : {}),
+      };
       return db.transaction(async (tx) => {
         const existing = await tx.query.userProfiles.findFirst({
           where: eq(userProfiles.userId, ctx.user.id),
@@ -33,16 +41,44 @@ export const profileRouter = createRouter({
         if (existing) {
           await tx
             .update(userProfiles)
-            .set({ ...input, updatedAt: new Date() })
+            .set({ ...normalized, updatedAt: new Date() })
             .where(eq(userProfiles.userId, ctx.user.id));
           return { success: true, updated: true };
         }
         await tx.insert(userProfiles).values({
-          ...input,
+          ...normalized,
           userId: ctx.user.id,
         });
         return { success: true, updated: false };
       });
+    }),
+
+  updateDisplayPreferences: authedQuery
+    .input(
+      z.object({
+        residencyStatus: z.enum(["resident", "nri", "rnor", "oci"]).optional(),
+        residenceCountry: z.string().min(2).max(8).optional(),
+        displayCurrency: z.string().length(3).optional(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const updates: Partial<typeof userProfiles.$inferInsert> = {};
+      if (input.residencyStatus !== undefined) updates.residencyStatus = input.residencyStatus;
+      if (input.residenceCountry !== undefined) {
+        updates.residenceCountry = input.residenceCountry.toUpperCase();
+      }
+      if (input.displayCurrency !== undefined) {
+        updates.displayCurrency = input.displayCurrency.toUpperCase();
+      }
+      if (Object.keys(updates).length === 0) {
+        return { success: true };
+      }
+      const db = getDb();
+      await db
+        .update(userProfiles)
+        .set({ ...updates, updatedAt: new Date() })
+        .where(eq(userProfiles.userId, ctx.user.id));
+      return { success: true };
     }),
 
   getFinancialProfile: authedQuery.query(async ({ ctx }) => {

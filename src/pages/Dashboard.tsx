@@ -55,9 +55,11 @@ import {
   CheckCircle2,
   Circle,
   Upload,
+  Globe,
 } from "lucide-react";
-import { formatCurrency, formatCompact, formatPercent } from "@/lib/format";
+import { formatPercent } from "@/lib/format";
 import { setupSteps } from "@/lib/nav";
+import { useDisplayCurrency } from "@/providers/currency";
 
 function timeAgo(timestamp: number): string {
   if (!timestamp) return "";
@@ -74,6 +76,7 @@ function timeAgo(timestamp: number): string {
 export default function Dashboard() {
   const { user, isLoading: authLoading } = useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const { currency, format, formatCompact: formatDispCompact } = useDisplayCurrency();
   const { data: userProfile } = trpc.profile.getUserProfile.useQuery(undefined, { enabled: !!user });
   const { data: financialProfile, dataUpdatedAt: fpUpdatedAt } = trpc.profile.getFinancialProfile.useQuery(undefined, { enabled: !!user });
   const { data: goals } = trpc.goals.list.useQuery(undefined, { enabled: !!user });
@@ -128,6 +131,9 @@ export default function Dashboard() {
   });
   const { data: holdings, dataUpdatedAt: holdingsUpdatedAt } = trpc.asset.listHoldings.useQuery(undefined, {
     enabled: !!user,
+  });
+  const { data: analytics } = trpc.asset.portfolioAnalytics.useQuery(undefined, {
+    enabled: !!user && (holdings?.length ?? 0) > 0,
   });
   const { data: taxProfile } = trpc.tax.getProfile.useQuery(undefined, {
     enabled: !!user,
@@ -248,12 +254,18 @@ export default function Dashboard() {
       insights.push({ text: `Great savings rate of ${formatPercent(savingsRate)} — you're building wealth efficiently`, type: "success" });
     }
     if (goalTracking?.summary?.emergencyFund?.status === "none") {
-      insights.push({ text: `No emergency fund detected — build at least ${formatCompact(goalTracking.summary.emergencyFund.recommended)} (6 months expenses)`, type: "warning" });
+      insights.push({ text: `No emergency fund detected — build at least ${formatDispCompact(goalTracking.summary.emergencyFund.recommended)} (6 months expenses)`, type: "warning" });
     } else if (goalTracking?.summary?.emergencyFund?.status === "low") {
-      insights.push({ text: `Emergency fund is low (${formatCompact(goalTracking.summary.emergencyFund.current)}) — target ${formatCompact(goalTracking.summary.emergencyFund.recommended)}`, type: "warning" });
+      insights.push({ text: `Emergency fund is low (${formatDispCompact(goalTracking.summary.emergencyFund.current)}) — target ${formatDispCompact(goalTracking.summary.emergencyFund.recommended)}`, type: "warning" });
     }
     if (goalTracking?.summary?.sipGap && goalTracking.summary.sipGap > 0) {
-      insights.push({ text: `Increase SIP by ${formatCurrency(goalTracking.summary.sipGap)}/mo to stay on track for all goals`, type: "info" });
+      insights.push({ text: `Increase SIP by ${format(goalTracking.summary.sipGap)}/mo to stay on track for all goals`, type: "info" });
+    }
+    if (analytics && analytics.fees.highFeeHoldings.length > 0) {
+      insights.push({
+        text: `${analytics.fees.highFeeHoldings.length} high-fee holding(s) (>=1% TER) add ~${formatDispCompact(analytics.fees.tenYearFeeDragInr)} in 10-year fee drag`,
+        type: "warning",
+      });
     }
     if (gapReport?.ready && gapReport.actions.length > 0) {
       const top = gapReport.actions[0];
@@ -498,9 +510,9 @@ export default function Dashboard() {
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
             {
-              title: "Net Worth",
-              value: formatCompact(netWorth),
-              fullValue: formatCurrency(netWorth),
+              title: `Net Worth (${currency})`,
+              value: formatDispCompact(netWorth),
+              fullValue: format(netWorth),
               icon: Wallet,
               color: "text-emerald-600",
               bg: "bg-emerald-50",
@@ -508,7 +520,7 @@ export default function Dashboard() {
                 ? "Tracked holdings minus total liabilities (matches your Net Worth Trend)."
                 : "Financial Profile assets minus liabilities. Add holdings to track live portfolio net worth.",
             },
-            { title: "Monthly Income", value: formatCurrency(monthlyIncome), icon: IndianRupee, color: "text-[#d4a843]", bg: "bg-[#d4a843]/10", tooltip: "Your total monthly income from all sources including salary, business, rent, etc." },
+            { title: "Monthly Income", value: format(monthlyIncome), icon: IndianRupee, color: "text-[#d4a843]", bg: "bg-[#d4a843]/10", tooltip: "Your total monthly income from all sources including salary, business, rent, etc." },
             { title: "Savings Rate", value: formatPercent(savingsRate), icon: Percent, color: "text-blue-600", bg: "bg-blue-50", tooltip: "Percentage of income left after expenses. Aim for at least 20-30% for healthy financial growth." },
             { title: "Active Goals", value: `${totalGoals}`, icon: Target, color: "text-purple-600", bg: "bg-purple-50", tooltip: "Number of financial goals you are actively tracking and saving towards." },
           ].map((stat, i) => {
@@ -562,7 +574,7 @@ export default function Dashboard() {
                     <span className={`text-sm font-semibold px-2.5 py-1 rounded-lg ${
                       nwChange.delta >= 0 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"
                     }`}>
-                      {nwChange.delta >= 0 ? "+" : "−"}{formatCompact(Math.abs(nwChange.delta))}
+                      {nwChange.delta >= 0 ? "+" : "−"}{formatDispCompact(Math.abs(nwChange.delta))}
                       {" "}({nwChange.delta >= 0 ? "+" : ""}{nwChange.pct.toFixed(1)}%) since {nwChange.since}
                     </span>
                   )}
@@ -584,7 +596,7 @@ export default function Dashboard() {
                         tick={{ fontSize: 11 }}
                         tickLine={false}
                         axisLine={false}
-                        tickFormatter={(v: number) => formatCompact(v)}
+                        tickFormatter={(v: number) => formatDispCompact(v)}
                         width={64}
                       />
                       <ReTooltip
@@ -592,7 +604,7 @@ export default function Dashboard() {
                           const nextValue = Array.isArray(value) ? value[0] : value;
                           const numeric = typeof nextValue === "number" ? nextValue : Number(nextValue ?? 0);
                           const label = name === "netWorth" ? "Net Worth" : name === "totalAssets" ? "Assets" : "Liabilities";
-                          return [`₹${numeric.toLocaleString("en-IN")}`, label];
+                          return [format(numeric), label];
                         }}
                         labelFormatter={(_label, payload) => {
                           const row = Array.isArray(payload) && payload.length > 0 ? payload[0]?.payload : undefined;
@@ -697,12 +709,80 @@ export default function Dashboard() {
                         formatter={(value: number | string | readonly (number | string)[] | undefined) => {
                           const nextValue = Array.isArray(value) ? value[0] : value;
                           const numeric = typeof nextValue === "number" ? nextValue : Number(nextValue ?? 0);
-                          return [`₹${numeric.toLocaleString("en-IN")}`, "Value"];
+                          return [format(numeric), "Value"];
                         }}
                       />
                       <Legend />
                     </RechartsPie>
                   </ResponsiveContainer>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
+
+        {/* Global Portfolio, Currency Exposure & Fees Snapshot */}
+        {hasHoldings && analytics && analytics.summary.totalValueInr > 0 && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.28 }}>
+            <Card>
+              <CardHeader className="pb-2">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-[#d4a843]" />
+                    Global Exposure, P&amp;L &amp; Fees
+                  </CardTitle>
+                  <Link to="/assets" className="text-xs text-[#d4a843] hover:underline font-medium">
+                    Full breakdown →
+                  </Link>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+                  <div className="p-3 rounded-lg bg-muted/40">
+                    <p className="text-xs text-muted-foreground">Unrealized P&amp;L</p>
+                    {analytics.summary.totalInvestedInr > 0 ? (
+                      <>
+                        <p className={`font-bold ${analytics.summary.unrealizedGainInr >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                          {analytics.summary.unrealizedGainInr >= 0 ? "+" : ""}
+                          {formatDispCompact(analytics.summary.unrealizedGainInr)} ({analytics.summary.unrealizedGainPct >= 0 ? "+" : ""}{analytics.summary.unrealizedGainPct}%)
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">{analytics.summary.costBasisCoveragePct}% cost basis tracked</p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-muted-foreground mt-1">Add cost basis in Holdings</p>
+                    )}
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40">
+                    <p className="text-xs text-muted-foreground">Currency Split</p>
+                    <p className="font-bold text-[#0f1a2e]">
+                      {Math.round((100 - analytics.foreignCurrencyPct) * 10) / 10}% INR / {analytics.foreignCurrencyPct}% Foreign
+                    </p>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      {analytics.byCurrency.slice(0, 3).map((c) => `${c.currency} ${c.pct}%`).join(" · ")}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40">
+                    <p className="text-xs text-muted-foreground">Repatriability</p>
+                    <p className="font-bold text-emerald-700">{analytics.repatriability.repatriablePct}% Repatriable</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {analytics.repatriability.indiaDomesticPct}% India · {analytics.repatriability.lockedPensionPct}% Pension
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40">
+                    <p className="text-xs text-muted-foreground">Weighted TER</p>
+                    {analytics.fees.weightedTerPct != null ? (
+                      <>
+                        <p className={`font-bold ${analytics.fees.weightedTerPct >= 1 ? "text-amber-600" : "text-[#0f1a2e]"}`}>
+                          {analytics.fees.weightedTerPct}% p.a.
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          10Y drag ~{formatDispCompact(analytics.fees.tenYearFeeDragInr)}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-muted-foreground mt-1">Add TER % in Holdings</p>
+                    )}
+                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -716,7 +796,7 @@ export default function Dashboard() {
           </h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
-            { title: "Goals", description: totalGoals > 0 ? `${totalGoals} goals · ${formatCompact(totalTarget)} target` : "Create retirement, home, or education goals", icon: Target, path: "/goals", color: "from-purple-500/10 to-purple-500/5", iconColor: "text-purple-600", tooltip: "Create, edit and track progress on all your financial goals" },
+            { title: "Goals", description: totalGoals > 0 ? `${totalGoals} goals · ${formatDispCompact(totalTarget)} target` : "Create retirement, home, or education goals", icon: Target, path: "/goals", color: "from-purple-500/10 to-purple-500/5", iconColor: "text-purple-600", tooltip: "Create, edit and track progress on all your financial goals" },
             { title: "Cash Flow", description: "30-year income and savings forecast", icon: TrendingUp, path: "/cash-flow", color: "from-emerald-500/10 to-emerald-500/5", iconColor: "text-emerald-600", tooltip: "See how your income, expenses, and net worth will evolve over decades" },
             ...(hasHoldings
               ? [{
@@ -817,7 +897,7 @@ export default function Dashboard() {
                               </div>
                               <div className="flex items-center justify-between mt-1">
                                 <span className="text-xs text-muted-foreground">
-                                  {formatCurrency(goal.currentAmount)} / {formatCurrency(goal.targetAmount)}
+                                  {format(goal.currentAmount)} / {format(goal.targetAmount)}
                                 </span>
                                 <span className="text-xs font-medium text-[#d4a843]">{formatPercent(progress)}</span>
                               </div>
@@ -827,9 +907,9 @@ export default function Dashboard() {
                         <TooltipContent side="bottom" className="text-xs">
                           <p><span className="font-medium">Goal:</span> {goal.name}</p>
                           <p><span className="font-medium">Category:</span> {goal.category}</p>
-                          <p><span className="font-medium">Saved:</span> {formatCurrency(goal.currentAmount)} of {formatCurrency(goal.targetAmount)}</p>
-                          <p><span className="font-medium">Remaining:</span> {formatCurrency(Number(goal.targetAmount) - Number(goal.currentAmount))}</p>
-                          <p><span className="font-medium">Monthly SIP:</span> {formatCurrency(goal.monthlyContribution)}</p>
+                          <p><span className="font-medium">Saved:</span> {format(goal.currentAmount)} of {format(goal.targetAmount)}</p>
+                          <p><span className="font-medium">Remaining:</span> {format(Number(goal.targetAmount) - Number(goal.currentAmount))}</p>
+                          <p><span className="font-medium">Monthly SIP:</span> {format(goal.monthlyContribution)}</p>
                           <p><span className="font-medium">Expected Return:</span> {goal.expectedReturn}%</p>
                         </TooltipContent>
                       </Tooltip>

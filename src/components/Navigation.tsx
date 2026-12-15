@@ -16,10 +16,20 @@ import {
   Wallet,
   ChevronRight,
   Search,
+  Globe,
 } from "lucide-react";
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { navGroups } from "@/lib/nav";
+import { useDisplayCurrency } from "@/providers/currency";
+import { DISPLAY_CURRENCIES } from "@/lib/format";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 function NavLinkList({
   onNavigate,
@@ -66,6 +76,7 @@ function NavLinkList({
 
 export function Navigation() {
   const { user, isAuthenticated, logout } = useAuth();
+  const { currency, setCurrency } = useDisplayCurrency();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -190,6 +201,22 @@ export function Navigation() {
         </div>
 
         <div className="p-4 border-t border-white/10 space-y-1">
+          <div className="flex items-center gap-2 px-3 py-1.5 mb-1">
+            <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="text-xs text-slate-400">Display</span>
+            <Select value={currency} onValueChange={setCurrency}>
+              <SelectTrigger className="ml-auto h-7 w-24 border-white/15 bg-white/5 text-xs text-white">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DISPLAY_CURRENCIES.map((c) => (
+                  <SelectItem key={c.code} value={c.code}>
+                    {c.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <button
             onClick={() => setCmdOpen(true)}
             className="flex items-center gap-3 w-full px-4 py-2 rounded-xl text-xs text-slate-500 hover:text-slate-300 hover:bg-white/5 transition-colors"
@@ -229,6 +256,18 @@ export function Navigation() {
             <span className="font-bold text-sm">WealthWise</span>
           </Link>
           <div className="flex items-center gap-1">
+            <Select value={currency} onValueChange={setCurrency}>
+              <SelectTrigger className="h-7 w-[74px] border-white/15 bg-white/5 text-[11px] text-white px-2">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DISPLAY_CURRENCIES.map((c) => (
+                  <SelectItem key={c.code} value={c.code}>
+                    {c.code}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Button variant="ghost" size="icon" className="text-white" onClick={() => setCmdOpen(true)}>
               <Search className="w-4 h-4" />
             </Button>

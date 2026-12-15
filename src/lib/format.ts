@@ -1,3 +1,83 @@
+import { SUPPORTED_CURRENCIES } from "@contracts/constants";
+
+export const DISPLAY_CURRENCIES = SUPPORTED_CURRENCIES;
+
+const CURRENCY_SYMBOL_MAP: Record<string, string> = Object.fromEntries(
+  SUPPORTED_CURRENCIES.map((c) => [c.code, c.symbol]),
+);
+
+/**
+ * Convert a canonical INR value into `targetCurrency` using `inrRates` (`1 unit = X INR`).
+ */
+export function convertFromINR(
+  amountInr: number,
+  targetCurrency: string,
+  inrRates: Record<string, number>,
+): number {
+  const code = (targetCurrency || "INR").toUpperCase();
+  if (code === "INR") return amountInr;
+  const inrPerUnit = inrRates[code];
+  if (!inrPerUnit || inrPerUnit <= 0 || !Number.isFinite(inrPerUnit)) {
+    return amountInr;
+  }
+  return amountInr / inrPerUnit;
+}
+
+export function getCurrencySymbol(currency = "INR"): string {
+  const code = (currency || "INR").toUpperCase();
+  return CURRENCY_SYMBOL_MAP[code] ?? `${code} `;
+}
+
+/**
+ * Format an amount already denominated in `currency` (INR uses Indian commas, others use en-US).
+ */
+export function formatMoney(
+  value: number | string | undefined | null,
+  currency = "INR",
+): string {
+  const code = (currency || "INR").toUpperCase();
+  const sym = getCurrencySymbol(code);
+  if (value === undefined || value === null || value === "") return `${sym}0`;
+  const num = typeof value === "string" ? Number(value) : value;
+  if (isNaN(num) || num === 0) return `${sym}0`;
+  const sign = num < 0 ? "-" : "";
+  const abs = Math.abs(num);
+  const locale = code === "INR" ? "en-IN" : "en-US";
+  const rounded = abs >= 100 ? Math.round(abs) : Math.round(abs * 100) / 100;
+  return `${sign}${sym}${rounded.toLocaleString(locale)}`;
+}
+
+/**
+ * Compact format in any display currency:
+ * - INR: Cr / L / K
+ * - Other currencies: B / M / K
+ */
+export function formatMoneyCompact(
+  value: number | string | undefined | null,
+  currency = "INR",
+): string {
+  const code = (currency || "INR").toUpperCase();
+  if (code === "INR") return formatCompact(value);
+
+  const sym = getCurrencySymbol(code);
+  if (value === undefined || value === null || value === "") return `${sym}0`;
+  const num = typeof value === "string" ? Number(value) : value;
+  if (isNaN(num) || num === 0) return `${sym}0`;
+
+  const sign = num < 0 ? "-" : "";
+  const abs = Math.abs(num);
+  if (abs >= 1_000_000_000) {
+    return `${sign}${sym}${(abs / 1_000_000_000).toFixed(1)}B`;
+  }
+  if (abs >= 1_000_000) {
+    return `${sign}${sym}${(abs / 1_000_000).toFixed(1)}M`;
+  }
+  if (abs >= 1_000) {
+    return `${sign}${sym}${(abs / 1_000).toFixed(1)}K`;
+  }
+  return `${sign}${sym}${Math.round(abs).toLocaleString("en-US")}`;
+}
+
 /**
  * Format numbers in Indian locale with comma separators
  * Examples: 100000 -> 1,00,000; 10000000 -> 1,00,00,000
