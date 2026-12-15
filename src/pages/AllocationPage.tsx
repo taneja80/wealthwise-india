@@ -16,6 +16,7 @@ import { motion } from "framer-motion";
 import { RefreshCw, Target, TrendingUp, AlertCircle, Info, Upload } from "lucide-react";
 import { PieChart as RePieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { formatCurrency } from "@/lib/format";
+import { toast } from "sonner";
 
 type AllocationRow = {
   id: number;
@@ -104,6 +105,9 @@ export default function AllocationPage() {
     onSuccess: () => {
       void utils.allocation.get.invalidate();
       void utils.allocation.compareToHoldings.invalidate();
+    },
+    onError: (err) => {
+      toast.error(err.message || "Could not recalculate allocations");
     },
   });
   const generateAllocations = generateMutation.mutate;

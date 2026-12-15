@@ -156,4 +156,18 @@ describe("rate-limit", () => {
     const headers = new Headers({ "x-real-ip": "10.0.0.5" });
     expect(getClientIp(headers)).toBe("10.0.0.5");
   });
+
+  it("getClientIp prefers x-vercel-forwarded-for and cf-connecting-ip over x-forwarded-for", () => {
+    const vercelHeaders = new Headers({
+      "x-vercel-forwarded-for": "203.0.113.10, 76.76.21.21",
+      "x-forwarded-for": "9.9.9.9, 1.2.3.4",
+    });
+    expect(getClientIp(vercelHeaders)).toBe("203.0.113.10");
+
+    const cfHeaders = new Headers({
+      "cf-connecting-ip": "198.51.100.42",
+      "x-forwarded-for": "9.9.9.9, 1.2.3.4",
+    });
+    expect(getClientIp(cfHeaders)).toBe("198.51.100.42");
+  });
 });

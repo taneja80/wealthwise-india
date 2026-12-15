@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/tooltip";
 import { motion } from "framer-motion";
 import { ArrowRight, ArrowLeft, User, CheckCircle2, Info } from "lucide-react";
+import { toast } from "sonner";
 
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   return (
@@ -69,6 +70,7 @@ export default function ProfileSetup() {
         setStep(2);
       }
     },
+    onError: (err) => toast.error(err.message),
   });
 
   const handleSubmit = () => {

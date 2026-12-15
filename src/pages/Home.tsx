@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { useAuth } from "@/hooks/useAuth";
+import { Navigation } from "@/components/Navigation";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import {
@@ -76,6 +77,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[#f8f9fc]">
+      <Navigation />
       {/* Hero Section */}
       <section className="relative min-h-[90vh] flex items-center overflow-hidden">
         <div className="absolute inset-0">
@@ -95,7 +97,7 @@ export default function Home() {
             >
               <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#d4a843]/10 border border-[#d4a843]/20 text-[#d4a843] text-sm font-medium mb-6">
                 <Star className="w-4 h-4" />
-                Abhi's Personal Financial Planner
+                Personal Financial Planning for India
               </div>
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold text-white leading-tight mb-6">
                 Plan Your Wealth,
@@ -320,9 +322,19 @@ export default function Home() {
               </div>
               <span className="font-bold text-white">WealthWise India</span>
             </div>
-            <p className="text-sm text-slate-400">
-              Disclaimer: This platform provides financial planning tools for educational purposes. Please consult a SEBI-registered investment advisor before making investment decisions.
-            </p>
+            <div className="flex flex-col md:flex-row items-center gap-4 text-sm text-slate-400">
+              <p className="text-center md:text-right">
+                Disclaimer: This platform provides financial planning tools for educational purposes. Please consult a SEBI-registered investment advisor before making investment decisions.
+              </p>
+              <div className="flex items-center gap-4 shrink-0">
+                <Link to="/terms" className="hover:text-white underline">
+                  Terms of Service
+                </Link>
+                <Link to="/privacy" className="hover:text-white underline">
+                  Privacy Policy
+                </Link>
+              </div>
+            </div>
           </div>
         </div>
       </footer>

@@ -15,6 +15,16 @@ import {
 } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   TooltipProvider,
   Tooltip,
   TooltipTrigger,
@@ -24,9 +34,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PortfolioJourney } from "@/components/PortfolioJourney";
 import { PortfolioGapsCard } from "@/components/PortfolioGapsCard";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
 import {
   Landmark,
   Plus,
+  Pencil,
   Trash2,
   TrendingUp,
   BarChart3,
@@ -72,11 +84,11 @@ const assetClassNames: Record<string, string> = {
 };
 
 const taxTreatmentLabels: Record<string, string> = {
-  equity_ltcg: "Equity LTCG (10% > ₹1L)",
+  equity_ltcg: "Equity LTCG (12.5% > ₹1.25L)",
   debt_interest: "Interest Income (Slab)",
-  debt_ltcg: "Debt LTCG (20% indexed)",
-  gold_ltcg: "Gold LTCG (20% indexed)",
-  real_estate_ltcg: "RE LTCG (20% indexed)",
+  debt_ltcg: "Debt Fund Gains (Slab Rate)",
+  gold_ltcg: "Gold LTCG (12.5%)",
+  real_estate_ltcg: "RE LTCG (12.5% / 20% indexed)",
   tax_free: "Tax Free",
   epf_tax_deferred: "EPF (Tax Deferred)",
 };
@@ -105,23 +117,44 @@ export default function AssetPage() {
   const { data: frontier } = trpc.asset.getEfficientFrontier.useQuery();
   const { data: gapReport } = trpc.allocation.compareToHoldings.useQuery();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [refreshAllStatus, setRefreshAllStatus] = useState<null | { updated: number; errors: string[] }>(null);
   const [refreshPriceStatus, setRefreshPriceStatus] = useState<null | { updated: number; errors: string[] }>(null);
   const [schemeSearch, setSchemeSearch] = useState("");
   const [schemeSearchTerm, setSchemeSearchTerm] = useState("");
   const [tickerSearch, setTickerSearch] = useState("");
   const [tickerSearchTerm, setTickerSearchTerm] = useState("");
-  const [form, setForm] = useState({
-    assetClass: "equity" as const,
+  const [form, setForm] = useState<{
+    assetClass: "equity" | "debt" | "gold" | "real_estate" | "liquid" | "international";
+    instrument: string;
+    currentValue: string;
+    monthlySip: string;
+    expectedReturn: string;
+    taxTreatment: "equity_ltcg" | "debt_interest" | "debt_ltcg" | "gold_ltcg" | "real_estate_ltcg" | "tax_free" | "epf_tax_deferred";
+    schemeCode: string;
+    units: string;
+    ticker: string;
+  }>({
+    assetClass: "equity",
     instrument: "",
     currentValue: "",
     monthlySip: "",
     expectedReturn: "12",
-    taxTreatment: "equity_ltcg" as const,
+    taxTreatment: "equity_ltcg",
     schemeCode: "",
     units: "",
     ticker: "",
   });
+
+  const resetForm = () => {
+    setEditingId(null);
+    setSchemeSearch("");
+    setSchemeSearchTerm("");
+    setTickerSearch("");
+    setTickerSearchTerm("");
+    setForm({ assetClass: "equity", instrument: "", currentValue: "", monthlySip: "", expectedReturn: "12", taxTreatment: "equity_ltcg", schemeCode: "", units: "", ticker: "" });
+  };
 
   const invalidateHoldingsViews = () => {
     utils.asset.listHoldings.invalidate();
@@ -132,26 +165,42 @@ export default function AssetPage() {
 
   const createHolding = trpc.asset.createHolding.useMutation({
     onSuccess: () => {
+      toast.success("Holding added");
       invalidateHoldingsViews();
       setDialogOpen(false);
-      setSchemeSearch("");
-      setSchemeSearchTerm("");
-      setTickerSearch("");
-      setTickerSearchTerm("");
-      setForm({ assetClass: "equity", instrument: "", currentValue: "", monthlySip: "", expectedReturn: "12", taxTreatment: "equity_ltcg", schemeCode: "", units: "", ticker: "" });
+      resetForm();
     },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const updateHolding = trpc.asset.updateHolding.useMutation({
+    onSuccess: () => {
+      toast.success("Holding updated");
+      invalidateHoldingsViews();
+      setDialogOpen(false);
+      resetForm();
+    },
+    onError: (e) => toast.error(e.message),
   });
 
   const deleteHolding = trpc.asset.deleteHolding.useMutation({
     onSuccess: () => {
+      toast.success("Holding removed");
+      setDeletingId(null);
       invalidateHoldingsViews();
+    },
+    onError: (e) => {
+      setDeletingId(null);
+      toast.error(e.message);
     },
   });
 
   const refreshNAV = trpc.asset.refreshNAV.useMutation({
-    onSuccess: () => {
+    onSuccess: (data) => {
+      toast.success(`NAV updated to ₹${data.nav}`);
       invalidateHoldingsViews();
     },
+    onError: (e) => toast.error(e.message),
   });
 
   const refreshAllNAV = trpc.asset.refreshAllNAV.useMutation({
@@ -160,12 +209,15 @@ export default function AssetPage() {
       setRefreshAllStatus({ updated: data.updated, errors: data.errors });
       setTimeout(() => setRefreshAllStatus(null), 5000);
     },
+    onError: (e) => toast.error(e.message),
   });
 
   const refreshPrice = trpc.asset.refreshPrice.useMutation({
-    onSuccess: () => {
+    onSuccess: (data) => {
+      toast.success(`Live price updated (₹${data.priceInr})`);
       invalidateHoldingsViews();
     },
+    onError: (e) => toast.error(e.message),
   });
 
   const refreshPrices = trpc.asset.refreshPrices.useMutation({
@@ -174,6 +226,7 @@ export default function AssetPage() {
       setRefreshPriceStatus({ updated: data.updated, errors: data.errors });
       setTimeout(() => setRefreshPriceStatus(null), 5000);
     },
+    onError: (e) => toast.error(e.message),
   });
 
   const refreshingAll = refreshAllNAV.isPending || refreshPrices.isPending;
@@ -266,18 +319,30 @@ export default function AssetPage() {
                 </Link>
               </Button>
             )}
-            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+            <Dialog
+              open={dialogOpen}
+              onOpenChange={(open) => {
+                setDialogOpen(open);
+                if (!open) resetForm();
+              }}
+            >
             <DialogTrigger asChild>
-              <Button className="bg-[#1a2744] hover:bg-[#1a2744]/90">
+              <Button className="bg-[#1a2744] hover:bg-[#1a2744]/90" onClick={resetForm}>
                 <Plus className="w-4 h-4 mr-1" /> Add Holding
               </Button>
             </DialogTrigger>
             <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
-              <DialogHeader><DialogTitle>Add Investment Holding</DialogTitle></DialogHeader>
+              <DialogHeader>
+                <DialogTitle>{editingId !== null ? "Edit Investment Holding" : "Add Investment Holding"}</DialogTitle>
+              </DialogHeader>
               <div className="space-y-3 pt-2">
                 <div className="space-y-2">
                   <Label>Asset Class</Label>
-                  <Select value={form.assetClass} onValueChange={(v) => setForm({ ...form, assetClass: v as any })}>
+                  <Select
+                    value={form.assetClass}
+                    onValueChange={(v) => setForm({ ...form, assetClass: v as typeof form.assetClass })}
+                    disabled={editingId !== null}
+                  >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       {Object.entries(assetClassNames).map(([k, v]) => (
@@ -287,8 +352,8 @@ export default function AssetPage() {
                   </Select>
                 </div>
 
-                {/* MF Scheme Search — only for equity/international */}
-                {(form.assetClass === "equity" || form.assetClass === "international") && (
+                {/* MF Scheme Search — for all mutual-fund-eligible classes */}
+                {form.assetClass !== "real_estate" && (
                   <div className="space-y-2">
                     <Label className="flex items-center gap-1.5">
                       <Search className="w-3 h-3" />
@@ -430,7 +495,11 @@ export default function AssetPage() {
                   </div>
                   <div className="space-y-2">
                     <Label>Tax Treatment</Label>
-                    <Select value={form.taxTreatment} onValueChange={(v) => setForm({ ...form, taxTreatment: v as any })}>
+                    <Select
+                      value={form.taxTreatment}
+                      onValueChange={(v) => setForm({ ...form, taxTreatment: v as typeof form.taxTreatment })}
+                      disabled={editingId !== null}
+                    >
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {Object.entries(taxTreatmentLabels).map(([k, v]) => (
@@ -440,18 +509,39 @@ export default function AssetPage() {
                     </Select>
                   </div>
                 </div>
-                <Button onClick={() => createHolding.mutate({
-                  assetClass: form.assetClass,
-                  instrument: form.instrument,
-                  currentValue: Number(form.currentValue),
-                  monthlySip: Number(form.monthlySip) || 0,
-                  expectedReturn: Number(form.expectedReturn),
-                  taxTreatment: form.taxTreatment,
-                  schemeCode: form.schemeCode || undefined,
-                  units: form.units ? Number(form.units) : undefined,
-                  ticker: form.ticker || undefined,
-                })} disabled={createHolding.isPending || !form.instrument || !form.currentValue} className="w-full bg-[#1a2744]">
-                  {createHolding.isPending ? "Adding..." : "Add Holding"}
+                <Button
+                  onClick={() => {
+                    if (editingId !== null) {
+                      updateHolding.mutate({
+                        id: editingId,
+                        instrument: form.instrument,
+                        currentValue: Number(form.currentValue),
+                        monthlySip: Number(form.monthlySip) || 0,
+                        expectedReturn: Number(form.expectedReturn),
+                        schemeCode: form.schemeCode || null,
+                        units: form.units ? Number(form.units) : null,
+                        ticker: form.ticker || null,
+                      });
+                    } else {
+                      createHolding.mutate({
+                        assetClass: form.assetClass,
+                        instrument: form.instrument,
+                        currentValue: Number(form.currentValue),
+                        monthlySip: Number(form.monthlySip) || 0,
+                        expectedReturn: Number(form.expectedReturn),
+                        taxTreatment: form.taxTreatment,
+                        schemeCode: form.schemeCode || undefined,
+                        units: form.units ? Number(form.units) : undefined,
+                        ticker: form.ticker || undefined,
+                      });
+                    }
+                  }}
+                  disabled={createHolding.isPending || updateHolding.isPending || !form.instrument || !form.currentValue}
+                  className="w-full bg-[#1a2744]"
+                >
+                  {editingId !== null
+                    ? updateHolding.isPending ? "Saving..." : "Save Changes"
+                    : createHolding.isPending ? "Adding..." : "Add Holding"}
                 </Button>
               </div>
             </DialogContent>
@@ -571,7 +661,40 @@ export default function AssetPage() {
                               </TooltipContent>
                             </Tooltip>
                           )}
-                          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => deleteHolding.mutate({ id: h.id })}>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6"
+                            aria-label={`Edit ${h.instrument}`}
+                            onClick={() => {
+                              setEditingId(h.id);
+                              setSchemeSearch(h.schemeCode ? h.instrument : "");
+                              setSchemeSearchTerm("");
+                              setTickerSearch(h.ticker ?? "");
+                              setTickerSearchTerm("");
+                              setForm({
+                                assetClass: h.assetClass as typeof form.assetClass,
+                                instrument: h.instrument,
+                                currentValue: String(Number(h.currentValue)),
+                                monthlySip: String(Number(h.monthlySip ?? 0)),
+                                expectedReturn: String(Number(h.expectedReturn ?? 12)),
+                                taxTreatment: (h.taxTreatment ?? "equity_ltcg") as typeof form.taxTreatment,
+                                schemeCode: h.schemeCode ?? "",
+                                units: h.units ? String(Number(h.units)) : "",
+                                ticker: h.ticker ?? "",
+                              });
+                              setDialogOpen(true);
+                            }}
+                          >
+                            <Pencil className="w-3 h-3 text-muted-foreground" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6"
+                            aria-label={`Delete ${h.instrument}`}
+                            onClick={() => setDeletingId(h.id)}
+                          >
                             <Trash2 className="w-3 h-3 text-red-400" />
                           </Button>
                         </div>
@@ -614,7 +737,7 @@ export default function AssetPage() {
           </TabsContent>
 
           <TabsContent value="projections" className="mt-4">
-            {chartData.length > 0 && (
+            {chartData.length > 0 ? (
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-lg flex items-center gap-2">
@@ -637,6 +760,19 @@ export default function AssetPage() {
                         ))}
                       </AreaChart>
                     </ResponsiveContainer>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card className="border-dashed">
+                <CardContent className="p-8 text-center space-y-3">
+                  <p className="font-medium text-[#0f1a2e]">Projections need your Profile &amp; Holdings</p>
+                  <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                    Complete your Personal and Financial Profile so we know your age and planning horizon, then add at least one holding.
+                  </p>
+                  <div className="flex justify-center gap-2">
+                    <Button variant="outline" size="sm" asChild><Link to="/profile-setup">Profile Setup</Link></Button>
+                    <Button variant="outline" size="sm" asChild><Link to="/financial-profile">Financial Profile</Link></Button>
                   </div>
                 </CardContent>
               </Card>
@@ -677,7 +813,7 @@ export default function AssetPage() {
           </TabsContent>
 
           <TabsContent value="optimal" className="mt-4">
-            {projections && (
+            {projections ? (
               <div className="grid lg:grid-cols-2 gap-4">
                 <Card>
                   <CardHeader className="pb-2">
@@ -718,9 +854,44 @@ export default function AssetPage() {
                   </CardContent>
                 </Card>
               </div>
+            ) : (
+              <Card className="border-dashed">
+                <CardContent className="p-8 text-center space-y-3">
+                  <p className="font-medium text-[#0f1a2e]">Complete your Profile to view Optimal Allocation</p>
+                  <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                    Your age and financial baseline determine your risk capacity and recommended portfolio weights.
+                  </p>
+                  <div className="flex justify-center gap-2">
+                    <Button variant="outline" size="sm" asChild><Link to="/profile-setup">Profile Setup</Link></Button>
+                    <Button variant="outline" size="sm" asChild><Link to="/financial-profile">Financial Profile</Link></Button>
+                  </div>
+                </CardContent>
+              </Card>
             )}
           </TabsContent>
         </Tabs>
+
+        <AlertDialog open={deletingId !== null} onOpenChange={(open) => { if (!open) setDeletingId(null); }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete holding?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This will permanently remove this holding from your portfolio.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-red-600 hover:bg-red-700"
+                onClick={() => {
+                  if (deletingId !== null) deleteHolding.mutate({ id: deletingId });
+                }}
+              >
+                Delete
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </TooltipProvider>
   );

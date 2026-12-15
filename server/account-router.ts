@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { createRouter, authedQuery } from "./middleware";
-import { getDb } from "./queries/connection";
+import { ensureDbReady } from "./queries/connection";
 import {
   localUsers,
   userProfiles,
@@ -17,6 +17,7 @@ import {
   familyMembers,
   expenseBreakdown,
   netWorthSnapshots,
+  passwordResetTokens,
 } from "@db/schema";
 import { eq } from "drizzle-orm";
 import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
@@ -40,11 +41,12 @@ export const accountRouter = createRouter({
     .mutation(async ({ ctx }) => {
       enforceRateLimit(ctx, "account-delete", RateLimits.auth);
 
-      const db = getDb();
+      const db = await ensureDbReady();
       const userId = ctx.user.id;
 
       await db.transaction(async (tx) => {
         // Delete all user data in dependency order
+        await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
         await tx.delete(chatMessages).where(eq(chatMessages.userId, userId));
         await tx.delete(netWorthSnapshots).where(eq(netWorthSnapshots.userId, userId));
         await tx.delete(expenseBreakdown).where(eq(expenseBreakdown.userId, userId));

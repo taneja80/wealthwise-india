@@ -1,18 +1,13 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { assetHoldings, assetProjections, financialProfiles, userProfiles } from "@db/schema";
+import { assetHoldings, financialProfiles, userProfiles } from "@db/schema";
 import { eq } from "drizzle-orm";
 import { safeDecimal } from "./lib/validation";
 import { fetchAMFIData } from "./mf-router";
 import { convertToINR, fetchQuote, searchSymbols } from "./lib/stock-prices";
 import { getINRRates } from "./currency-router";
-
-const ASSET_CLASS_VALUES = ["equity", "debt", "gold", "real_estate", "liquid", "international"] as const;
-
-type AssetClass = (typeof ASSET_CLASS_VALUES)[number];
-
-const isAssetClass = (value: string): value is AssetClass => ASSET_CLASS_VALUES.includes(value as AssetClass);
 
 // Asset class parameters for CAPM/Mean-Variance Optimization
 // Returns are post-tax, inflation-adjusted real returns
@@ -178,6 +173,79 @@ function generateEfficientFrontier(assetClasses: string[]) {
 
 type Db = ReturnType<typeof getDb>;
 
+export type AggregatedAssetClass = {
+  currentValue: number;
+  monthlySip: number;
+  expectedReturn: number;
+  instruments: string[];
+};
+
+/**
+ * Aggregate holdings by asset class using a value-weighted average expectedReturn
+ * (falling back to arithmetic mean when all holdings in a class have zero value).
+ */
+export function aggregateHoldingsByAssetClass(
+  holdings: Array<{
+    assetClass: string;
+    instrument: string;
+    currentValue: number | string;
+    monthlySip: number | string | null;
+    expectedReturn: number | string | null;
+  }>,
+): Record<string, AggregatedAssetClass> {
+  const accum: Record<
+    string,
+    {
+      currentValue: number;
+      monthlySip: number;
+      weightedReturnSum: number;
+      returnSum: number;
+      count: number;
+      instruments: string[];
+    }
+  > = {};
+
+  for (const h of holdings) {
+    const ac = h.assetClass;
+    if (!accum[ac]) {
+      accum[ac] = {
+        currentValue: 0,
+        monthlySip: 0,
+        weightedReturnSum: 0,
+        returnSum: 0,
+        count: 0,
+        instruments: [],
+      };
+    }
+    const val = Math.max(0, Number(h.currentValue) || 0);
+    const sip = Math.max(0, Number(h.monthlySip) || 0);
+    const ret = Number(h.expectedReturn) || 0;
+    accum[ac].currentValue += val;
+    accum[ac].monthlySip += sip;
+    accum[ac].weightedReturnSum += val * ret;
+    accum[ac].returnSum += ret;
+    accum[ac].count += 1;
+    accum[ac].instruments.push(h.instrument);
+  }
+
+  const byAssetClass: Record<string, AggregatedAssetClass> = {};
+  for (const [ac, d] of Object.entries(accum)) {
+    const expectedReturn =
+      d.currentValue > 0
+        ? Math.round((d.weightedReturnSum / d.currentValue) * 100) / 100
+        : d.count > 0
+          ? Math.round((d.returnSum / d.count) * 100) / 100
+          : 0;
+    byAssetClass[ac] = {
+      currentValue: d.currentValue,
+      monthlySip: d.monthlySip,
+      expectedReturn,
+      instruments: d.instruments,
+    };
+  }
+  return byAssetClass;
+}
+
 /**
  * Refresh NAV for all of a user's holdings that have a schemeCode + units.
  * Shared by the refreshAllNAV endpoint and the net-worth snapshot pipeline.
@@ -333,7 +401,7 @@ export const assetRouter = createRouter({
         where: eq(assetHoldings.id, input.id),
       });
       if (!holding || holding.userId !== ctx.user.id) {
-        throw new Error("Holding not found");
+        throw new TRPCError({ code: "NOT_FOUND", message: "Holding not found" });
       }
       const updates: Partial<typeof assetHoldings.$inferInsert> = {};
       if (input.instrument !== undefined) updates.instrument = input.instrument;
@@ -343,6 +411,9 @@ export const assetRouter = createRouter({
       if (input.schemeCode !== undefined) updates.schemeCode = input.schemeCode;
       if (input.units !== undefined) updates.units = input.units != null ? String(input.units) : null;
       if (input.ticker !== undefined) updates.ticker = input.ticker;
+      if (Object.keys(updates).length === 0) {
+        return { success: true };
+      }
       await db.update(assetHoldings).set(updates).where(eq(assetHoldings.id, input.id));
       return { success: true };
     }),
@@ -359,19 +430,28 @@ export const assetRouter = createRouter({
         where: eq(assetHoldings.id, input.id),
       });
       if (!holding || holding.userId !== ctx.user.id) {
-        throw new Error("Holding not found");
+        throw new TRPCError({ code: "NOT_FOUND", message: "Holding not found" });
       }
       if (!holding.schemeCode || !holding.units) {
-        throw new Error("This holding has no scheme code or units — cannot auto-refresh NAV");
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This holding has no scheme code or units — cannot auto-refresh NAV",
+        });
       }
       const schemes = await fetchAMFIData();
       const scheme = schemes.find((s) => s.schemeCode === holding.schemeCode);
       if (!scheme) {
-        throw new Error(`Scheme ${holding.schemeCode} not found in AMFI data`);
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Scheme ${holding.schemeCode} not found in AMFI data`,
+        });
       }
       const nav = parseFloat(scheme.nav);
       if (isNaN(nav) || nav <= 0) {
-        throw new Error(`Invalid NAV value for scheme ${holding.schemeCode}`);
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Invalid NAV value for scheme ${holding.schemeCode}`,
+        });
       }
       const units = parseFloat(String(holding.units));
       const newValue = nav * units;
@@ -409,21 +489,30 @@ export const assetRouter = createRouter({
         where: eq(assetHoldings.id, input.id),
       });
       if (!holding || holding.userId !== ctx.user.id) {
-        throw new Error("Holding not found");
+        throw new TRPCError({ code: "NOT_FOUND", message: "Holding not found" });
       }
       if (!holding.ticker || !holding.units || Number(holding.units) <= 0) {
-        throw new Error("This holding has no ticker or units — cannot refresh live price");
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This holding has no ticker or units — cannot refresh live price",
+        });
       }
       const quote = await fetchQuote(holding.ticker);
       if (!quote) {
-        throw new Error(`No live price found for ticker ${holding.ticker}`);
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `No live price found for ticker ${holding.ticker}`,
+        });
       }
       const inrRates = quote.currency.toUpperCase() === "INR" ? { INR: 1 } : await getINRRates();
       const priceInr = quote.currency.toUpperCase() === "INR"
         ? quote.price
         : convertToINR(quote.price, quote.currency, inrRates);
       if (priceInr === null) {
-        throw new Error(`Cannot convert ${quote.currency} to INR`);
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Cannot convert ${quote.currency} to INR`,
+        });
       }
       const newValue = priceInr * Number(holding.units);
       await db.update(assetHoldings).set({
@@ -458,7 +547,7 @@ export const assetRouter = createRouter({
         where: eq(assetHoldings.id, input.id),
       });
       if (!holding || holding.userId !== ctx.user.id) {
-        throw new Error("Holding not found");
+        throw new TRPCError({ code: "NOT_FOUND", message: "Holding not found" });
       }
       await db.delete(assetHoldings).where(eq(assetHoldings.id, input.id));
       return { success: true };
@@ -506,24 +595,8 @@ export const assetRouter = createRouter({
     const horizon = fProfile.planningHorizon ?? 30;
     const age = uProfile.age;
 
-    // Aggregate holdings by asset class
-    const byAssetClass: Record<string, {
-      currentValue: number;
-      monthlySip: number;
-      expectedReturn: number;
-      instruments: string[];
-    }> = {};
-
-    for (const h of holdings) {
-      const ac = h.assetClass;
-      if (!byAssetClass[ac]) {
-        byAssetClass[ac] = { currentValue: 0, monthlySip: 0, expectedReturn: 0, instruments: [] };
-      }
-      byAssetClass[ac].currentValue += Number(h.currentValue);
-      byAssetClass[ac].monthlySip += Number(h.monthlySip);
-      byAssetClass[ac].expectedReturn = Math.max(byAssetClass[ac].expectedReturn, Number(h.expectedReturn));
-      byAssetClass[ac].instruments.push(h.instrument);
-    }
+    // Aggregate holdings by asset class with value-weighted expected returns
+    const byAssetClass = aggregateHoldingsByAssetClass(holdings);
 
     // Add defaults from financial profile if no holdings
     if (!byAssetClass["equity"] && Number(fProfile.equityInvestments) > 0) {
@@ -595,28 +668,17 @@ export const assetRouter = createRouter({
       }
     }
 
-    // Also calculate optimal allocation using CAPM/Efficient Frontier
+    // Also calculate optimal allocation using CAPM/Efficient Frontier (read-only query, no DB writes)
     const allAssetClasses = Object.keys(byAssetClass);
     const riskTolerance = age < 35 ? "high" : age < 50 ? "medium" : "low";
-    const optimalWeights = meanVarianceOptimization(allAssetClasses, riskTolerance);
-    const portfolioReturn = calculatePortfolioReturn(optimalWeights, allAssetClasses);
-    const portfolioVol = calculatePortfolioVolatility(optimalWeights, allAssetClasses);
-
-    // Persist projections into the assetProjections table
-    await db.transaction(async (tx) => {
-      await tx.delete(assetProjections).where(eq(assetProjections.userId, ctx.user.id));
-      for (const p of projections) {
-        const assetClass = isAssetClass(p.assetClass) ? p.assetClass : "equity";
-        await tx.insert(assetProjections).values({
-          userId: ctx.user.id,
-          year: p.year,
-          assetClass,
-          projectedValue: String(p.projectedValue),
-          contributions: String(p.contributions),
-          returns: String(p.returns),
-        });
-      }
-    });
+    const optimalWeights =
+      allAssetClasses.length > 0 ? meanVarianceOptimization(allAssetClasses, riskTolerance) : {};
+    const portfolioReturn =
+      allAssetClasses.length > 0 ? calculatePortfolioReturn(optimalWeights, allAssetClasses) : 0;
+    const portfolioVol =
+      allAssetClasses.length > 0 ? calculatePortfolioVolatility(optimalWeights, allAssetClasses) : 0;
+    const sharpeRatio =
+      portfolioVol > 0 ? Math.round(((portfolioReturn - 0.065) / portfolioVol) * 100) / 100 : 0;
 
     // Current allocation
     const totalValue = Object.values(byAssetClass).reduce((s, d) => s + d.currentValue, 0);
@@ -642,7 +704,7 @@ export const assetRouter = createRouter({
       optimalPortfolio: {
         expectedReturn: Math.round(portfolioReturn * 10000) / 100,
         volatility: Math.round(portfolioVol * 10000) / 100,
-        sharpeRatio: Math.round(((portfolioReturn - 0.065) / portfolioVol) * 100) / 100,
+        sharpeRatio,
         riskTolerance,
         weights: Object.fromEntries(
           Object.entries(optimalWeights).map(([k, v]) => [k, Math.round(v * 100)])

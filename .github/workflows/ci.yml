@@ -33,3 +33,9 @@ jobs:
 
       - name: Test
         run: npm test -- --run
+
+      - name: Build
+        run: npm run build
+
+      - name: Vercel Build
+        run: npm run build:vercel

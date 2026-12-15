@@ -130,13 +130,38 @@ export function Navigation() {
               )}
             </div>
             <div className="md:hidden">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => navigate(isAuthenticated ? "/dashboard" : "/login")}
-              >
-                <Menu className="w-5 h-5" />
-              </Button>
+              <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+                <SheetTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="Open menu">
+                    <Menu className="w-5 h-5" />
+                  </Button>
+                </SheetTrigger>
+                <SheetContent side="right" className="w-64">
+                  <div className="flex flex-col gap-4 mt-8">
+                    <a
+                      href="#features"
+                      onClick={() => setMobileOpen(false)}
+                      className="text-sm font-medium text-foreground hover:text-[#d4a843] px-2 py-1"
+                    >
+                      Features
+                    </a>
+                    <a
+                      href="#how-it-works"
+                      onClick={() => setMobileOpen(false)}
+                      className="text-sm font-medium text-foreground hover:text-[#d4a843] px-2 py-1"
+                    >
+                      How It Works
+                    </a>
+                    <Button
+                      onClick={() => handleNav(isAuthenticated ? "/dashboard" : "/login")}
+                      className="bg-[#1a2744] hover:bg-[#1a2744]/90 text-white w-full mt-2"
+                    >
+                      {isAuthenticated ? "Dashboard" : "Get Started"}
+                      <ChevronRight className="w-4 h-4 ml-1" />
+                    </Button>
+                  </div>
+                </SheetContent>
+              </Sheet>
             </div>
           </div>
         </div>

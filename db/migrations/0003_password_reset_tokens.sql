@@ -12,4 +12,12 @@ CREATE INDEX "password_reset_tokens_userId_idx" ON "password_reset_tokens" USING
 --> statement-breakpoint
 ALTER TABLE "password_reset_tokens" ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
-REVOKE ALL ON TABLE "password_reset_tokens" FROM anon, authenticated;
+DO $$
+BEGIN
+	IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+		REVOKE ALL ON TABLE "password_reset_tokens" FROM anon;
+	END IF;
+	IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+		REVOKE ALL ON TABLE "password_reset_tokens" FROM authenticated;
+	END IF;
+END $$;

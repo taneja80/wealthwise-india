@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import { getBrowserSupabase } from "@/lib/supabase";
@@ -11,14 +11,24 @@ import { Wallet } from "lucide-react";
 export default function AuthCallback() {
   const [error, setError] = useState("");
   const completeOAuth = trpc.localAuth.completeOAuth.useMutation();
+  const startedRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
 
     async function finish() {
       const supabase = getBrowserSupabase();
       if (!supabase) {
-        if (!cancelled) setError("Google sign-in is not configured for this build.");
+        if (mountedRef.current) setError("Google sign-in is not configured for this build.");
         return;
       }
 
@@ -26,17 +36,17 @@ export default function AuthCallback() {
       const code = params.get("code");
       const oauthError = params.get("error_description") || params.get("error");
       if (oauthError) {
-        if (!cancelled) setError(oauthError);
+        if (mountedRef.current) setError(oauthError);
         return;
       }
       if (!code) {
-        if (!cancelled) setError("Missing sign-in code. Please try Google sign-in again.");
+        if (mountedRef.current) setError("Missing sign-in code. Please try Google sign-in again.");
         return;
       }
 
       const { data, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
       if (exchangeError || !data.session?.access_token) {
-        if (!cancelled) {
+        if (mountedRef.current) {
           setError(exchangeError?.message || "Could not complete Google sign-in.");
         }
         return;
@@ -46,7 +56,7 @@ export default function AuthCallback() {
         const result = await completeOAuth.mutateAsync({
           accessToken: data.session.access_token,
         });
-        if (cancelled) return;
+        if (!mountedRef.current) return;
         if (!result.success) {
           setError(result.error ?? "Sign-in failed.");
           return;
@@ -55,16 +65,13 @@ export default function AuthCallback() {
         await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
         window.location.replace(result.needsProfileSetup ? "/profile-setup" : "/dashboard");
       } catch (err) {
-        if (!cancelled) {
+        if (mountedRef.current) {
           setError(err instanceof Error ? err.message : "Sign-in failed.");
         }
       }
     }
 
     void finish();
-    return () => {
-      cancelled = true;
-    };
     // Run once on mount — mutateAsync identity is stable enough for this page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -77,20 +77,16 @@ async function loadAnnualIncome(userId: number): Promise<number | null> {
 export const taxRouter = createRouter({
   getProfile: authedQuery.query(async ({ ctx }) => {
     const db = getDb();
-    return (
-      db.query.taxProfiles.findFirst({
-        where: eq(taxProfiles.userId, ctx.user.id),
-      }) ?? null
-    );
+    const profile = await db.query.taxProfiles.findFirst({
+      where: eq(taxProfiles.userId, ctx.user.id),
+    });
+    return profile ?? null;
   }),
 
   saveProfile: authedQuery
     .input(taxProfileInputSchema)
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
-      const existing = await db.query.taxProfiles.findFirst({
-        where: eq(taxProfiles.userId, ctx.user.id),
-      });
       const data: Record<string, string | number | boolean | Date | null | undefined> = {
         regime: input.regime,
         section80c: String(input.section80c),
@@ -108,14 +104,19 @@ export const taxRouter = createRouter({
         hasHealthInsurance: input.hasHealthInsurance,
         parentsSeniorCitizen: input.parentsSeniorCitizen,
       };
-      if (existing) {
-        await db
-          .update(taxProfiles)
-          .set({ ...data, updatedAt: new Date() })
-          .where(eq(taxProfiles.userId, ctx.user.id));
-      } else {
-        await db.insert(taxProfiles).values({ ...data, userId: ctx.user.id });
-      }
+      await db.transaction(async (tx) => {
+        const existing = await tx.query.taxProfiles.findFirst({
+          where: eq(taxProfiles.userId, ctx.user.id),
+        });
+        if (existing) {
+          await tx
+            .update(taxProfiles)
+            .set({ ...data, updatedAt: new Date() })
+            .where(eq(taxProfiles.userId, ctx.user.id));
+        } else {
+          await tx.insert(taxProfiles).values({ ...data, userId: ctx.user.id });
+        }
+      });
       return { success: true };
     }),
 

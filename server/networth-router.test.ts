@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeSnapshotTotals, shouldRefreshValuations } from "./networth-router";
+import { computeSnapshotTotals, shouldRefreshValuations, todayStringIST } from "./networth-router";
 
 describe("shouldRefreshValuations", () => {
   it("refreshes when the user has never refreshed", () => {
@@ -77,5 +77,14 @@ describe("computeSnapshotTotals", () => {
     });
 
     expect(result.netWorth).toBe(-150000);
+  });
+});
+
+describe("todayStringIST", () => {
+  it("resolves date in Asia/Kolkata across UTC midnight rollover", () => {
+    // 2026-05-10 19:00:00 UTC is 2026-05-11 00:30:00 IST
+    expect(todayStringIST(new Date("2026-05-10T19:00:00.000Z"))).toBe("2026-05-11");
+    // 2026-05-10 18:00:00 UTC is 2026-05-10 23:30:00 IST
+    expect(todayStringIST(new Date("2026-05-10T18:00:00.000Z"))).toBe("2026-05-10");
   });
 });

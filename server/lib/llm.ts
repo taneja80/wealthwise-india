@@ -27,7 +27,7 @@ export function resolveLlmProvider(): LlmProvider {
  */
 export async function generateChatCompletion(
   messages: ChatMessage[],
-  options: { temperature?: number; maxTokens?: number; timeoutMs?: number } = {},
+  options: { temperature?: number; maxTokens?: number; timeoutMs?: number; oidcToken?: string } = {},
 ): Promise<{ content: string; provider: Exclude<LlmProvider, "none"> }> {
   const provider = resolveLlmProvider();
   if (provider === "none") {
@@ -41,7 +41,11 @@ export async function generateChatCompletion(
   const timeoutMs = options.timeoutMs ?? 45_000;
 
   if (provider === "ai-gateway") {
-    const token = env.aiGatewayApiKey || env.vercelOidcToken;
+    const token =
+      env.aiGatewayApiKey ||
+      options.oidcToken ||
+      process.env.VERCEL_OIDC_TOKEN ||
+      env.vercelOidcToken;
     if (!token) {
       throw new Error("AI Gateway selected but no AI_GATEWAY_API_KEY or VERCEL_OIDC_TOKEN is set");
     }

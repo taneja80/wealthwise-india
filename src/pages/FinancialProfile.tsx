@@ -16,6 +16,7 @@ import {
 import { motion } from "framer-motion";
 import { ArrowRight, ArrowLeft, Wallet, CheckCircle2, Info } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
+import { toast } from "sonner";
 
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   return (
@@ -96,6 +97,7 @@ export default function FinancialProfile() {
         setStep(2);
       }
     },
+    onError: (err) => toast.error(err.message),
   });
 
   const handleSubmit = () => {
@@ -262,7 +264,7 @@ export default function FinancialProfile() {
                     </div>
                   </div>
 
-                  <div className="grid sm:grid-cols-3 gap-4">
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="space-y-2">
                       <TooltipLabel label="Debt/FD/PPF (₹)" tip="Fixed deposits, PPF, EPF, NPS, debt mutual funds, bonds, and other fixed-income instruments" />
                       <Input
@@ -291,6 +293,16 @@ export default function FinancialProfile() {
                         placeholder="2,00,000"
                         value={formData.gold}
                         onChange={(e) => setFormData({ ...formData, gold: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <TooltipLabel label="Other Assets (₹)" tip="Cash, collectibles, unlisted equity, or any assets not listed above" />
+                      <Input
+                        id="otherAssets"
+                        type="number"
+                        placeholder="0"
+                        value={formData.otherAssets}
+                        onChange={(e) => setFormData({ ...formData, otherAssets: e.target.value })}
                       />
                     </div>
                   </div>

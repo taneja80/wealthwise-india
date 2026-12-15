@@ -24,7 +24,15 @@ const staticDir = resolve(output, "static");
 const funcDir = resolve(output, "functions/api.func");
 
 function run(cmd, args) {
-  const result = spawnSync(cmd, args, { cwd: root, stdio: "inherit", env: process.env });
+  const result = spawnSync(cmd, args, {
+    cwd: root,
+    stdio: "inherit",
+    env: process.env,
+    shell: process.platform === "win32",
+  });
+  if (result.error) {
+    console.error("[vercel-build] command failed:", result.error);
+  }
   if (result.status !== 0) {
     process.exit(result.status ?? 1);
   }
@@ -73,6 +81,16 @@ writeFileSync(
     {
       version: 3,
       routes: [
+        {
+          src: "/(.*)",
+          headers: {
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+          },
+          continue: true,
+        },
         { handle: "filesystem" },
         { src: "^/api(?:/.*)?$", dest: "/api" },
         { src: "/(.*)", dest: "/index.html" },

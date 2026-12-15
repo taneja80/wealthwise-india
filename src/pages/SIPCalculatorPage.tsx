@@ -44,7 +44,7 @@ function generateChartData(
   for (let year = 1; year <= years; year++) {
     const periodRate = rate / 100 / ppy;
     for (let p = 0; p < ppy; p++) {
-      corpus = corpus * (1 + periodRate) + currentSip;
+      corpus = (corpus + currentSip) * (1 + periodRate);
     }
     totalInvested += currentSip * ppy;
 
@@ -78,12 +78,18 @@ const CustomTooltip = ({ active, payload, label }: any) => {
   );
 };
 
+function parseNumericParam(raw: string | null, fallback: number): number {
+  if (raw === null || raw.trim() === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 export default function SIPCalculatorPage() {
   const [searchParams] = useSearchParams();
-  const [monthlySip, setMonthlySip] = useState(() => Number(searchParams.get("sip")) || 10000);
-  const [lumpsum, setLumpsum] = useState(() => Number(searchParams.get("lumpsum")) || 0);
-  const [expectedReturn, setExpectedReturn] = useState(() => Number(searchParams.get("return")) || 12);
-  const [timePeriod, setTimePeriod] = useState(() => Number(searchParams.get("years")) || 15);
+  const [monthlySip, setMonthlySip] = useState(() => parseNumericParam(searchParams.get("sip"), 10000));
+  const [lumpsum, setLumpsum] = useState(() => parseNumericParam(searchParams.get("lumpsum"), 0));
+  const [expectedReturn, setExpectedReturn] = useState(() => parseNumericParam(searchParams.get("return"), 12));
+  const [timePeriod, setTimePeriod] = useState(() => Math.max(1, parseNumericParam(searchParams.get("years"), 15)));
   const [stepUp, setStepUp] = useState(0);
   const [frequency, setFrequency] = useState<SipFrequency>("monthly");
   const goalName = searchParams.get("goal");
@@ -100,7 +106,7 @@ export default function SIPCalculatorPage() {
   const wealthMultiple = totalInvested > 0 ? (totalCorpus / totalInvested).toFixed(1) : "0";
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-5xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
           <Calculator className="w-6 h-6 text-[#d4a843]" />
@@ -166,7 +172,7 @@ export default function SIPCalculatorPage() {
                 <Slider
                   value={[monthlySip]}
                   onValueChange={([v]) => setMonthlySip(v)}
-                  min={500}
+                  min={0}
                   max={500000}
                   step={500}
                 />

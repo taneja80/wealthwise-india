@@ -10,9 +10,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { motion } from "framer-motion";
-import { CalendarClock, Plus, Trash2, CreditCard, Repeat, Wallet } from "lucide-react";
+import { CalendarClock, Plus, Pencil, Trash2, CreditCard, Repeat, Wallet } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { toast } from "sonner";
+
+function parseLocalDate(dateStr: string): Date {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(y || 1970, (m || 1) - 1, d || 1);
+}
 
 const TYPE_LABELS: Record<string, { label: string; color: string }> = {
   sip: { label: "SIP", color: "bg-emerald-100 text-emerald-700" },
@@ -27,10 +32,22 @@ export default function RecurringPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState({
     name: "", type: "sip" as string, amount: "", frequency: "monthly" as string,
     dueDay: "1", startDate: new Date().toISOString().slice(0, 10), endDate: "", autoPay: false, notes: "",
   });
+
+  const resetForm = () => {
+    setEditingId(null);
+    setForm({ name: "", type: "sip", amount: "", frequency: "monthly", dueDay: "1", startDate: new Date().toISOString().slice(0, 10), endDate: "", autoPay: false, notes: "" });
+  };
+
+  const invalidateRecurring = () => {
+    utils.recurring.list.invalidate();
+    utils.recurring.upcoming.invalidate();
+    utils.recurring.monthlyTotal.invalidate();
+  };
 
   const { data: transactions } = trpc.recurring.list.useQuery();
   const { data: upcoming } = trpc.recurring.upcoming.useQuery({ days: 30 });
@@ -39,11 +56,19 @@ export default function RecurringPage() {
   const createMutation = trpc.recurring.create.useMutation({
     onSuccess: () => {
       toast.success("Transaction added");
-      utils.recurring.list.invalidate();
-      utils.recurring.upcoming.invalidate();
-      utils.recurring.monthlyTotal.invalidate();
+      invalidateRecurring();
       setDialogOpen(false);
-      setForm({ name: "", type: "sip", amount: "", frequency: "monthly", dueDay: "1", startDate: new Date().toISOString().slice(0, 10), endDate: "", autoPay: false, notes: "" });
+      resetForm();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const updateMutation = trpc.recurring.update.useMutation({
+    onSuccess: () => {
+      toast.success("Transaction updated");
+      invalidateRecurring();
+      setDialogOpen(false);
+      resetForm();
     },
     onError: (e) => toast.error(e.message),
   });
@@ -51,28 +76,33 @@ export default function RecurringPage() {
   const deleteMutation = trpc.recurring.delete.useMutation({
     onSuccess: () => {
       toast.success("Transaction deleted");
-      utils.recurring.list.invalidate();
-      utils.recurring.upcoming.invalidate();
-      utils.recurring.monthlyTotal.invalidate();
+      invalidateRecurring();
     },
+    onError: (e) => toast.error(e.message),
   });
 
   const handleSubmit = () => {
-    createMutation.mutate({
+    const payload = {
       name: form.name,
-      type: form.type as any,
+      type: form.type as "sip" | "emi" | "subscription" | "insurance" | "rent" | "other",
       amount: Number(form.amount),
-      frequency: form.frequency as any,
+      frequency: form.frequency as "weekly" | "monthly" | "quarterly" | "yearly",
       dueDay: Number(form.dueDay),
       startDate: form.startDate,
-      endDate: form.endDate || undefined,
+      endDate: form.endDate ? form.endDate : null,
       autoPay: form.autoPay,
-      notes: form.notes || undefined,
-    });
+      notes: form.notes ? form.notes : null,
+    };
+    if (editingId !== null) {
+      updateMutation.mutate({ id: editingId, ...payload });
+    } else {
+      createMutation.mutate(payload);
+    }
   };
 
   // Build calendar grid for current month
   const today = new Date();
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const calendarDays = (() => {
     const year = today.getFullYear();
     const month = today.getMonth();
@@ -89,7 +119,7 @@ export default function RecurringPage() {
   })();
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-6xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <div className="flex items-center justify-between">
           <div>
@@ -99,14 +129,22 @@ export default function RecurringPage() {
             </h1>
             <p className="text-muted-foreground mt-1">Track SIPs, EMIs, subscriptions & their due dates</p>
           </div>
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <Dialog
+            open={dialogOpen}
+            onOpenChange={(open) => {
+              setDialogOpen(open);
+              if (!open) resetForm();
+            }}
+          >
             <DialogTrigger asChild>
-              <Button className="bg-[#1a2744] hover:bg-[#1a2744]/90">
+              <Button className="bg-[#1a2744] hover:bg-[#1a2744]/90" onClick={resetForm}>
                 <Plus className="w-4 h-4 mr-1" /> Add Transaction
               </Button>
             </DialogTrigger>
             <DialogContent>
-              <DialogHeader><DialogTitle>Add Recurring Transaction</DialogTitle></DialogHeader>
+              <DialogHeader>
+                <DialogTitle>{editingId !== null ? "Edit Recurring Transaction" : "Add Recurring Transaction"}</DialogTitle>
+              </DialogHeader>
               <div className="space-y-4">
                 <div className="space-y-2">
                   <Label>Name</Label>
@@ -155,12 +193,18 @@ export default function RecurringPage() {
                     <Input type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} />
                   </div>
                 </div>
+                <div className="space-y-2">
+                  <Label>Notes (optional)</Label>
+                  <Input placeholder="Optional note..." value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+                </div>
                 <div className="flex items-center gap-2">
                   <Switch checked={form.autoPay} onCheckedChange={(v) => setForm({ ...form, autoPay: v })} />
                   <Label>Auto-pay enabled</Label>
                 </div>
-                <Button className="w-full bg-[#1a2744]" onClick={handleSubmit} disabled={!form.name || !form.amount || createMutation.isPending}>
-                  {createMutation.isPending ? "Adding..." : "Add Transaction"}
+                <Button className="w-full bg-[#1a2744]" onClick={handleSubmit} disabled={!form.name || !form.amount || createMutation.isPending || updateMutation.isPending}>
+                  {editingId !== null
+                    ? updateMutation.isPending ? "Saving..." : "Save Changes"
+                    : createMutation.isPending ? "Adding..." : "Add Transaction"}
                 </Button>
               </div>
             </DialogContent>
@@ -206,8 +250,8 @@ export default function RecurringPage() {
                 <p className="text-xs text-muted-foreground">Next 7 Days</p>
                 <p className="text-xl font-bold text-[#0f1a2e]">
                   {upcoming?.filter((u) => {
-                    const d = new Date(u.date);
-                    return d.getTime() - today.getTime() < 7 * 86400000;
+                    const d = parseLocalDate(u.date);
+                    return d.getTime() - todayStart.getTime() < 7 * 86400000;
                   }).length ?? 0} debits
                 </p>
               </div>
@@ -291,9 +335,40 @@ export default function RecurringPage() {
                         {txn.autoPay && " · Auto-pay"}
                       </p>
                     </div>
-                    <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-red-500" onClick={() => deleteMutation.mutate({ id: txn.id })}>
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={`Edit ${txn.name}`}
+                        onClick={() => {
+                          setEditingId(txn.id);
+                          setForm({
+                            name: txn.name,
+                            type: txn.type,
+                            amount: String(Number(txn.amount)),
+                            frequency: txn.frequency,
+                            dueDay: String(txn.dueDay),
+                            startDate: txn.startDate,
+                            endDate: txn.endDate ?? "",
+                            autoPay: Boolean(txn.autoPay),
+                            notes: txn.notes ?? "",
+                          });
+                          setDialogOpen(true);
+                        }}
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-red-500"
+                        aria-label={`Delete ${txn.name}`}
+                        onClick={() => deleteMutation.mutate({ id: txn.id })}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -312,8 +387,8 @@ export default function RecurringPage() {
             <CardContent>
               <div className="space-y-2 max-h-[300px] overflow-y-auto">
                 {upcoming.map((u, i) => {
-                  const d = new Date(u.date);
-                  const daysAway = Math.ceil((d.getTime() - today.getTime()) / 86400000);
+                  const d = parseLocalDate(u.date);
+                  const daysAway = Math.round((d.getTime() - todayStart.getTime()) / 86400000);
                   return (
                     <div key={`${u.id}-${u.date}-${i}`} className="flex items-center gap-3 p-2 rounded-lg hover:bg-muted/30">
                       <div className="w-12 text-center flex-shrink-0">

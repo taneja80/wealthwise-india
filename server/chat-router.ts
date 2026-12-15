@@ -75,13 +75,13 @@ export const chatRouter = createRouter({
 
       const messages = await db.query.chatMessages.findMany({
         where: eq(chatMessages.userId, ctx.user.id),
-        orderBy: (chatMessages, { asc }) => [asc(chatMessages.createdAt)],
+        orderBy: (chatMessages, { desc }) => [desc(chatMessages.createdAt), desc(chatMessages.id)],
         limit: input.limit,
         offset: input.offset,
       });
 
       return {
-        messages,
+        messages: messages.reverse(),
         total,
         hasMore: input.offset + input.limit < total,
       };
@@ -102,14 +102,8 @@ export const chatRouter = createRouter({
       const db = getDb();
       const history = await db.query.chatMessages.findMany({
         where: eq(chatMessages.userId, ctx.user.id),
-        orderBy: (chatMessages, { desc }) => [desc(chatMessages.createdAt)],
+        orderBy: (chatMessages, { desc }) => [desc(chatMessages.createdAt), desc(chatMessages.id)],
         limit: 10,
-      });
-
-      await db.insert(chatMessages).values({
-        userId: ctx.user.id,
-        role: "user",
-        content: input.message,
       });
 
       // Fetch user's financial data for context-aware advice
@@ -148,12 +142,22 @@ When the user's financial context is provided below, use it to give personalized
           temperature: 0.7,
           maxTokens: 500,
           timeoutMs: 45_000,
+          oidcToken: ctx.req.headers.get("x-vercel-oidc-token") ?? undefined,
         });
 
-        await db.insert(chatMessages).values({
-          userId: ctx.user.id,
-          role: "assistant",
-          content: assistantMessage,
+        await db.transaction(async (tx) => {
+          await tx.insert(chatMessages).values([
+            {
+              userId: ctx.user.id,
+              role: "user",
+              content: input.message,
+            },
+            {
+              userId: ctx.user.id,
+              role: "assistant",
+              content: assistantMessage,
+            },
+          ]);
         });
 
         return { response: assistantMessage };

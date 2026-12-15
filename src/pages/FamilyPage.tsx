@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { motion } from "framer-motion";
-import { Users, Plus, Trash2, IndianRupee, Wallet } from "lucide-react";
+import { Users, Plus, Pencil, Trash2, IndianRupee, Wallet } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { toast } from "sonner";
 
@@ -32,10 +32,21 @@ export default function FamilyPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState({
     name: "", relation: "spouse" as string, age: "",
     monthlyIncome: "", monthlyExpenses: "", totalAssets: "", totalLiabilities: "", notes: "",
   });
+
+  const resetForm = () => {
+    setEditingId(null);
+    setForm({ name: "", relation: "spouse", age: "", monthlyIncome: "", monthlyExpenses: "", totalAssets: "", totalLiabilities: "", notes: "" });
+  };
+
+  const invalidateFamily = () => {
+    utils.family.list.invalidate();
+    utils.family.summary.invalidate();
+  };
 
   const { data: members } = trpc.family.list.useQuery();
   const { data: summary } = trpc.family.summary.useQuery();
@@ -43,10 +54,19 @@ export default function FamilyPage() {
   const createMutation = trpc.family.create.useMutation({
     onSuccess: () => {
       toast.success("Family member added");
-      utils.family.list.invalidate();
-      utils.family.summary.invalidate();
+      invalidateFamily();
       setDialogOpen(false);
-      setForm({ name: "", relation: "spouse", age: "", monthlyIncome: "", monthlyExpenses: "", totalAssets: "", totalLiabilities: "", notes: "" });
+      resetForm();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const updateMutation = trpc.family.update.useMutation({
+    onSuccess: () => {
+      toast.success("Family member updated");
+      invalidateFamily();
+      setDialogOpen(false);
+      resetForm();
     },
     onError: (e) => toast.error(e.message),
   });
@@ -54,26 +74,31 @@ export default function FamilyPage() {
   const deleteMutation = trpc.family.delete.useMutation({
     onSuccess: () => {
       toast.success("Member removed");
-      utils.family.list.invalidate();
-      utils.family.summary.invalidate();
+      invalidateFamily();
     },
+    onError: (e) => toast.error(e.message),
   });
 
   const handleSubmit = () => {
-    createMutation.mutate({
+    const payload = {
       name: form.name,
-      relation: form.relation as any,
-      age: form.age ? Number(form.age) : undefined,
+      relation: form.relation as "self" | "spouse" | "parent" | "child" | "sibling",
+      age: form.age !== "" ? Number(form.age) : null,
       monthlyIncome: Number(form.monthlyIncome) || 0,
       monthlyExpenses: Number(form.monthlyExpenses) || 0,
       totalAssets: Number(form.totalAssets) || 0,
       totalLiabilities: Number(form.totalLiabilities) || 0,
-      notes: form.notes || undefined,
-    });
+      notes: form.notes ? form.notes : null,
+    };
+    if (editingId !== null) {
+      updateMutation.mutate({ id: editingId, ...payload });
+    } else {
+      createMutation.mutate(payload);
+    }
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-5xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <div className="flex items-center justify-between">
           <div>
@@ -83,14 +108,22 @@ export default function FamilyPage() {
             </h1>
             <p className="text-muted-foreground mt-1">Track finances for your family on a single account</p>
           </div>
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <Dialog
+            open={dialogOpen}
+            onOpenChange={(open) => {
+              setDialogOpen(open);
+              if (!open) resetForm();
+            }}
+          >
             <DialogTrigger asChild>
-              <Button className="bg-[#1a2744] hover:bg-[#1a2744]/90">
+              <Button className="bg-[#1a2744] hover:bg-[#1a2744]/90" onClick={resetForm}>
                 <Plus className="w-4 h-4 mr-1" /> Add Member
               </Button>
             </DialogTrigger>
             <DialogContent>
-              <DialogHeader><DialogTitle>Add Family Member</DialogTitle></DialogHeader>
+              <DialogHeader>
+                <DialogTitle>{editingId !== null ? "Edit Family Member" : "Add Family Member"}</DialogTitle>
+              </DialogHeader>
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-2">
@@ -131,8 +164,14 @@ export default function FamilyPage() {
                     <Input type="number" placeholder="0" value={form.totalLiabilities} onChange={(e) => setForm({ ...form, totalLiabilities: e.target.value })} />
                   </div>
                 </div>
-                <Button className="w-full bg-[#1a2744]" onClick={handleSubmit} disabled={!form.name || createMutation.isPending}>
-                  {createMutation.isPending ? "Adding..." : "Add Member"}
+                <div className="space-y-2">
+                  <Label>Notes (optional)</Label>
+                  <Input placeholder="Optional note..." value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+                </div>
+                <Button className="w-full bg-[#1a2744]" onClick={handleSubmit} disabled={!form.name || createMutation.isPending || updateMutation.isPending}>
+                  {editingId !== null
+                    ? updateMutation.isPending ? "Saving..." : "Save Changes"
+                    : createMutation.isPending ? "Adding..." : "Add Member"}
                 </Button>
               </div>
             </DialogContent>
@@ -189,11 +228,41 @@ export default function FamilyPage() {
                     <span className={`text-xs px-2 py-0.5 rounded-full ${RELATION_COLORS[m.relation] ?? "bg-gray-100"}`}>
                       {RELATION_LABELS[m.relation] ?? m.relation}
                     </span>
-                    {m.age && <span className="text-xs text-muted-foreground ml-2">Age {m.age}</span>}
+                    {m.age != null && <span className="text-xs text-muted-foreground ml-2">Age {m.age}</span>}
                   </div>
-                  <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-red-500" onClick={() => deleteMutation.mutate({ id: m.id })}>
-                    <Trash2 className="w-4 h-4" />
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label={`Edit ${m.name}`}
+                      onClick={() => {
+                        setEditingId(m.id);
+                        setForm({
+                          name: m.name,
+                          relation: m.relation,
+                          age: m.age != null ? String(m.age) : "",
+                          monthlyIncome: String(Number(m.monthlyIncome ?? 0)),
+                          monthlyExpenses: String(Number(m.monthlyExpenses ?? 0)),
+                          totalAssets: String(Number(m.totalAssets ?? 0)),
+                          totalLiabilities: String(Number(m.totalLiabilities ?? 0)),
+                          notes: m.notes ?? "",
+                        });
+                        setDialogOpen(true);
+                      }}
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-muted-foreground hover:text-red-500"
+                      aria-label={`Delete ${m.name}`}
+                      onClick={() => deleteMutation.mutate({ id: m.id })}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </Button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-sm">
                   <div>

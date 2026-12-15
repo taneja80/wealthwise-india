@@ -3,7 +3,6 @@ import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { assetHoldings } from "@db/schema";
 import { eq } from "drizzle-orm";
-import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
 
 /**
  * Maps common CDSL CAS / Kfintech / CAMS scheme names to our asset classes + tax treatment.
@@ -54,7 +53,8 @@ export function classifyScheme(schemeName: string): {
     name.includes("medium duration") ||
     name.includes("long duration") ||
     name.includes("corporate bond") ||
-    name.includes("banking") ||
+    name.includes("banking & psu") ||
+    name.includes("banking and psu") ||
     name.includes("credit risk") ||
     name.includes("dynamic bond") ||
     name.includes("floater")
@@ -97,6 +97,34 @@ export function classifyScheme(schemeName: string): {
 }
 
 /**
+ * Split a single CSV line per RFC 4180 (handles quoted commas like "1,25,000" and "" quotes).
+ */
+export function splitCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      cells.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current);
+  return cells;
+}
+
+/**
  * Parse CDSL CAS-style text (copied from PDF / email statement).
  *
  * Supported formats:
@@ -124,7 +152,7 @@ export function parseCASText(text: string): Array<{
     if (/^[-=]+$/.test(line)) continue;
 
     // Strategy 1: "Scheme Name - ₹1,23,456" or "Scheme Name - 12345.67"
-    const dashMatch = line.match(/^(.+?)\s*[-–—]\s*₹?\s*([\d,]+(?:\.\d{1,2})?)/);
+    const dashMatch = line.match(/^(.+?)\s*[-–—]\s*₹?\s*([\d,]+(?:\.\d{1,2})?)\s*$/);
     if (dashMatch) {
       const value = parseIndianNumber(dashMatch[2]);
       if (value > 0) {
@@ -146,10 +174,10 @@ export function parseCASText(text: string): Array<{
     }
 
     // Strategy 3: Trailing number after a name (single-value rows only);
-    // tab-delimited rows are handled by the CSV/TSV parser below.
+    // tab-delimited or comma-delimited rows are handled by Strategy 4 below.
     if (!line.includes("\t")) {
       const trailingMatch = line.match(/^(.{3,}?)\s+(₹?\s*[\d,]+(?:\.\d{1,2})?)\s*$/);
-      if (trailingMatch) {
+      if (trailingMatch && !trailingMatch[1].trim().endsWith(",")) {
         const value = parseIndianNumber(trailingMatch[2]);
         if (value > 0) {
           results.push({ instrument: sanitizeName(trailingMatch[1]), currentValue: value, monthlySip: 0 });
@@ -160,7 +188,7 @@ export function parseCASText(text: string): Array<{
 
     // Strategy 4: CSV/TSV with at least 2 columns
     // 2 cols: Name, Value | 3 cols: Name, Value, SIP | 4+ cols: Name, ..., Value
-    const csvCells = line.includes("\t") ? line.split("\t") : line.split(",");
+    const csvCells = line.includes("\t") ? line.split("\t") : splitCsvLine(line);
     if (csvCells.length >= 2) {
       const name = csvCells[0].trim();
       const valuePart =
@@ -202,8 +230,20 @@ const holdingRowSchema = z.object({
   assetClass: z
     .enum(["equity", "debt", "gold", "real_estate", "liquid", "international"])
     .optional(),
-  expectedReturn: z.number().optional(),
-  riskScore: z.number().optional(),
+  expectedReturn: z
+    .number()
+    .refine(
+      (v) => Number.isFinite(v) && v >= -100 && v <= 100,
+      "Expected return must be between -100% and 100%",
+    )
+    .optional(),
+  riskScore: z
+    .number()
+    .refine(
+      (v) => Number.isFinite(v) && v >= 1 && v <= 10,
+      "Risk score must be between 1 and 10",
+    )
+    .optional(),
   taxTreatment: z
     .enum(["equity_ltcg", "debt_interest", "debt_ltcg", "gold_ltcg", "real_estate_ltcg", "tax_free", "epf_tax_deferred"])
     .optional(),
@@ -242,8 +282,21 @@ export const importRouter = createRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      enforceRateLimit(ctx, "mutation", RateLimits.mutation);
       const db = getDb();
+
+      const rows = input.holdings.map((row) => {
+        const classification = classifyScheme(row.instrument);
+        return {
+          userId: ctx.user.id,
+          assetClass: row.assetClass ?? classification.assetClass,
+          instrument: row.instrument,
+          currentValue: String(row.currentValue),
+          monthlySip: String(row.monthlySip),
+          expectedReturn: String(row.expectedReturn ?? classification.expectedReturn),
+          riskScore: String(row.riskScore ?? classification.riskScore),
+          taxTreatment: row.taxTreatment ?? classification.taxTreatment,
+        };
+      });
 
       await db.transaction(async (tx) => {
         if (input.replaceExisting) {
@@ -252,18 +305,8 @@ export const importRouter = createRouter({
           );
         }
 
-        for (const row of input.holdings) {
-          const classification = classifyScheme(row.instrument);
-          await tx.insert(assetHoldings).values({
-            userId: ctx.user.id,
-            assetClass: row.assetClass ?? classification.assetClass,
-            instrument: row.instrument,
-            currentValue: String(row.currentValue),
-            monthlySip: String(row.monthlySip),
-            expectedReturn: String(row.expectedReturn ?? classification.expectedReturn),
-            riskScore: String(row.riskScore ?? classification.riskScore),
-            taxTreatment: row.taxTreatment ?? classification.taxTreatment,
-          });
+        if (rows.length > 0) {
+          await tx.insert(assetHoldings).values(rows);
         }
       });
 

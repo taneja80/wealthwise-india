@@ -218,7 +218,7 @@ export const portfolioSteps = [
   {
     id: "holdings",
     label: "Holdings",
-    description: "Review values, SIPs & P&L",
+    description: "Review values, SIPs & returns",
     path: "/assets",
   },
   {

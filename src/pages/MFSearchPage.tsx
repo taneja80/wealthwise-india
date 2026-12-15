@@ -88,6 +88,7 @@ export default function MFSearchPage() {
   const deepLinkKey = `${gapClass ?? ""}|${qFromUrl}`;
 
   const [query, setQuery] = useState(qFromUrl);
+  const [forcedQuery, setForcedQuery] = useState<string | null>(null);
   const [activeDeepLink, setActiveDeepLink] = useState(deepLinkKey);
   const [selectedScheme, setSelectedScheme] = useState<string | null>(null);
   const [addedCodes, setAddedCodes] = useState<Set<string>>(new Set());
@@ -98,10 +99,12 @@ export default function MFSearchPage() {
   if (deepLinkKey !== activeDeepLink) {
     setActiveDeepLink(deepLinkKey);
     setQuery(qFromUrl);
+    setForcedQuery(null);
   }
 
   const debouncedQuery = useDebounce(query.trim(), 300);
-  const searchTerm = debouncedQuery.length >= 2 ? debouncedQuery : "";
+  const effectiveQuery = forcedQuery ?? debouncedQuery;
+  const searchTerm = effectiveQuery.length >= 2 ? effectiveQuery : "";
 
   const { data: holdings } = trpc.asset.listHoldings.useQuery();
   const hasHoldings = (holdings?.length ?? 0) > 0;
@@ -138,7 +141,10 @@ export default function MFSearchPage() {
       toast.success(`${variables.instrument} added to portfolio`);
       setAddedCodes((prev) => new Set(prev).add(variables.schemeCode!));
       utils.asset.listHoldings.invalidate();
+      utils.asset.projectByAssetClass.invalidate();
+      utils.asset.getEfficientFrontier.invalidate();
       utils.allocation.compareToHoldings.invalidate();
+      utils.goals.trackProgress.invalidate();
     },
     onError: (err) => toast.error(err.message),
   });
@@ -186,12 +192,14 @@ export default function MFSearchPage() {
           : assetClass === "real_estate"
             ? "real_estate_ltcg"
             : "debt_interest";
+    const raw1Y = detail.performance["1Y"] ?? 10;
+    const expectedReturn = Math.min(100, Math.max(0, Math.round(raw1Y * 100) / 100));
     addHoldingMutation.mutate({
       assetClass,
       instrument: detail.schemeName,
       currentValue: 0,
       monthlySip: 0,
-      expectedReturn: detail.performance["1Y"] ?? 10,
+      expectedReturn,
       riskScore: 5,
       taxTreatment,
       schemeCode: detail.schemeCode,
@@ -199,12 +207,16 @@ export default function MFSearchPage() {
   };
 
   const handleSearch = () => {
-    // Kept for Enter key / button click — instant override of debounce
+    const trimmed = query.trim();
+    if (trimmed.length >= 2) {
+      setForcedQuery(trimmed);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && query.trim().length >= 2) {
-      // Force immediate search by setting query directly
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleSearch();
     }
   };
 
@@ -215,7 +227,7 @@ export default function MFSearchPage() {
     : [];
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-5xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
           <BarChart3 className="w-6 h-6 text-[#d4a843]" />
@@ -258,7 +270,10 @@ export default function MFSearchPage() {
               <Input
                 placeholder="Search by scheme name, fund house, or keyword..."
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setForcedQuery(null);
+                }}
                 onKeyDown={handleKeyDown}
                 className="text-base"
               />
@@ -272,7 +287,10 @@ export default function MFSearchPage() {
                 (suggestion) => (
                   <button
                     key={suggestion}
-                    onClick={() => setQuery(suggestion)}
+                    onClick={() => {
+                      setQuery(suggestion);
+                      setForcedQuery(suggestion);
+                    }}
                     className="text-xs px-2.5 py-1 rounded-full border hover:border-[#d4a843] hover:bg-[#d4a843]/5 transition-colors"
                   >
                     {suggestion}

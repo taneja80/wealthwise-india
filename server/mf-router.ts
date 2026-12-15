@@ -74,23 +74,27 @@ export function parseAMFIText(text: string): MFScheme[] {
 
     const parts = line.split(";");
 
-    if (parts.length >= 5) {
-      // Data line: SchemeCode;ISIN1;ISIN2;SchemeName;NAV;Date
-      // or: SchemeCode;SchemeName;NAV;Date (older format)
+    if (parts.length >= 4) {
+      // Data line formats:
+      //   6+ cols: SchemeCode;ISIN1;ISIN2;SchemeName;NAV;Date
+      //   5 cols:  SchemeCode;ISIN;SchemeName;NAV;Date
+      //   4 cols:  SchemeCode;SchemeName;NAV;Date
       const schemeCode = parts[0].trim();
       if (!/^\d+$/.test(schemeCode)) continue; // Not a valid scheme code
 
-      // Find the name (longest text field) and NAV
-      let schemeName = "";
-      let nav = "";
-      let date = "";
+      let schemeName: string;
+      let nav: string;
+      let date: string;
 
       if (parts.length >= 6) {
-        // Standard format: code;isin1;isin2;name;nav;date
         schemeName = parts[3].trim();
         nav = parts[4].trim();
         date = parts[5].trim();
-      } else if (parts.length >= 4) {
+      } else if (parts.length === 5) {
+        schemeName = parts[2].trim();
+        nav = parts[3].trim();
+        date = parts[4].trim();
+      } else {
         schemeName = parts[1].trim();
         nav = parts[2].trim();
         date = parts[3].trim();
@@ -185,7 +189,7 @@ export const mfRouter = createRouter({
    * Get detailed info + NAV history for a specific scheme.
    */
   details: publicQuery
-    .input(z.object({ schemeCode: z.string().min(1).max(10) }))
+    .input(z.object({ schemeCode: z.string().regex(/^\d{1,20}$/, "Scheme code must be numeric") }))
     .query(async ({ input }) => {
       const detail = await fetchSchemeDetails(input.schemeCode);
       if (!detail) {
@@ -199,7 +203,7 @@ export const mfRouter = createRouter({
           date: String(entry.date ?? ""),
           nav: String(entry.nav ?? "0"),
         }))
-        .slice(0, 400);
+        .slice(0, 2000);
 
       // Calculate basic performance metrics from NAV history
       const latestNav = navHistory.length > 0 ? parseFloat(navHistory[0].nav) : 0;
@@ -210,6 +214,8 @@ export const mfRouter = createRouter({
         "3M": calcReturn(navHistory, 90, latestNav),
         "6M": calcReturn(navHistory, 180, latestNav),
         "1Y": calcReturn(navHistory, 365, latestNav),
+        "3Y": calcReturn(navHistory, 1095, latestNav),
+        "5Y": calcReturn(navHistory, 1825, latestNav),
       };
 
       return {
@@ -273,7 +279,12 @@ function calcReturn(
     });
     if (!match) return null;
     const pastNav = parseFloat(match.nav);
-    return pastNav > 0 ? Math.round(((latestNav - pastNav) / pastNav) * 10000) / 100 : null;
+    if (pastNav <= 0) return null;
+    const rawReturn =
+      days > 365
+        ? Math.pow(latestNav / pastNav, 365 / days) - 1
+        : (latestNav - pastNav) / pastNav;
+    return Math.round(rawReturn * 10000) / 100;
   }
 
   // Fallback to approximate trading days if dates are not DD-MM-YYYY
@@ -281,5 +292,9 @@ function calcReturn(
   if (navHistory.length <= tradingDays) return null;
   const pastNav = parseFloat(navHistory[tradingDays]?.nav ?? "0");
   if (pastNav <= 0) return null;
-  return Math.round(((latestNav - pastNav) / pastNav) * 10000) / 100;
+  const rawReturn =
+    days > 365
+      ? Math.pow(latestNav / pastNav, 365 / days) - 1
+      : (latestNav - pastNav) / pastNav;
+  return Math.round(rawReturn * 10000) / 100;
 }

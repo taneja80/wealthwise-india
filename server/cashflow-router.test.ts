@@ -165,4 +165,62 @@ describe("calculateCashFlows goal contributions", () => {
 
     expect(highReturn[0].netWorth).toBeGreaterThan(lowReturn[0].netWorth);
   });
+
+  it("draws down net worth when expenses exceed income during deficits", () => {
+    const projections = calculateCashFlows(
+      59,
+      100_000,
+      100_000,
+      1_000_000,
+      0,
+      3,
+      "moderate",
+      [],
+      60,
+      { postRetirementExpensePercent: 70 },
+    );
+
+    // Year 1: age 60 (retired) -> income drops 70% (360k), expenses drop 30% (840k) -> deficit 480k
+    expect(projections[0].netWorth).toBeLessThan(1_000_000);
+    expect(projections[2].netWorth).toBeLessThan(projections[0].netWorth);
+  });
+
+  it("does not grow negative net worth with positive investment returns", () => {
+    const projections = calculateCashFlows(
+      30,
+      50_000,
+      50_000,
+      0,
+      1_000_000,
+      2,
+      "moderate",
+      [],
+      60,
+    );
+
+    // Income == expenses in year 1 -> available 0, net worth stays -1,000,000 (not -1,070,000)
+    expect(projections[0].netWorth).toBe(-1_000_000);
+  });
+
+  it("uses pension and rental income from retirementOptions after retirement age", () => {
+    const projections = calculateCashFlows(
+      59,
+      100_000,
+      50_000,
+      2_000_000,
+      0,
+      1,
+      "moderate",
+      [],
+      60,
+      {
+        postRetirementExpensePercent: 80,
+        monthlyPension: 40_000,
+        rentalIncomePostRetirement: 20_000,
+      },
+    );
+
+    expect(projections[0].income).toBe(720_000); // (40k + 20k) * 12
+    expect(projections[0].expenses).toBe(480_000); // 600k * 0.80
+  });
 });

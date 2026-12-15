@@ -189,9 +189,12 @@ export default function Dashboard() {
   const totalTarget = goals?.reduce((sum, g) => sum + Number(g.targetAmount), 0) ?? 0;
   const holdingsCount = holdings?.length ?? 0;
   const hasHoldings = holdingsCount > 0;
+  const holdingsTotal = holdings?.reduce((s, h) => s + Number(h.currentValue), 0) ?? 0;
+  const totalAssetsEffective =
+    holdingsTotal > 0 ? holdingsTotal : Number(financialProfile?.totalAssets ?? 0);
   const monthlyIncome = Number(financialProfile?.monthlyIncome ?? 0);
   const monthlyExpenses = Number(financialProfile?.monthlyExpenses ?? 0);
-  const netWorth = Number(financialProfile?.totalAssets ?? 0) - Number(financialProfile?.totalLiabilities ?? 0);
+  const netWorth = totalAssetsEffective - Number(financialProfile?.totalLiabilities ?? 0);
   const savingsRate = monthlyIncome > 0 ? ((monthlyIncome - monthlyExpenses) / monthlyIncome) * 100 : 0;
   const hasProfile = !!userProfile && !!financialProfile;
   const showPortfolioNudge = hasProfile && totalGoals > 0 && !hasHoldings;
@@ -212,7 +215,7 @@ export default function Dashboard() {
   const healthScore = (() => {
     if (!hasProfile) return null;
     let score = 0;
-    score += Math.min(savingsRate, 50) * 0.5;
+    score += Math.max(0, Math.min(savingsRate, 50)) * 0.5;
     const efStatus = goalTracking?.summary?.emergencyFund?.status;
     if (efStatus === "adequate") score += 20;
     else if (efStatus === "low") score += 10;
@@ -224,7 +227,7 @@ export default function Dashboard() {
     else if (portfolioHealth) score += 7;
     if (hasProfile) score += 10;
     if (totalGoals > 0) score += 5;
-    return Math.min(Math.round(score), 100);
+    return Math.max(0, Math.min(Math.round(score), 100));
   })();
 
   const healthColor =
@@ -494,7 +497,17 @@ export default function Dashboard() {
         {/* Stats Cards */}
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { title: "Net Worth", value: formatCompact(netWorth), fullValue: formatCurrency(netWorth), icon: Wallet, color: "text-emerald-600", bg: "bg-emerald-50", tooltip: "Total assets minus total liabilities. This is your true financial position." },
+            {
+              title: "Net Worth",
+              value: formatCompact(netWorth),
+              fullValue: formatCurrency(netWorth),
+              icon: Wallet,
+              color: "text-emerald-600",
+              bg: "bg-emerald-50",
+              tooltip: holdingsTotal > 0
+                ? "Tracked holdings minus total liabilities (matches your Net Worth Trend)."
+                : "Financial Profile assets minus liabilities. Add holdings to track live portfolio net worth.",
+            },
             { title: "Monthly Income", value: formatCurrency(monthlyIncome), icon: IndianRupee, color: "text-[#d4a843]", bg: "bg-[#d4a843]/10", tooltip: "Your total monthly income from all sources including salary, business, rent, etc." },
             { title: "Savings Rate", value: formatPercent(savingsRate), icon: Percent, color: "text-blue-600", bg: "bg-blue-50", tooltip: "Percentage of income left after expenses. Aim for at least 20-30% for healthy financial growth." },
             { title: "Active Goals", value: `${totalGoals}`, icon: Target, color: "text-purple-600", bg: "bg-purple-50", tooltip: "Number of financial goals you are actively tracking and saving towards." },

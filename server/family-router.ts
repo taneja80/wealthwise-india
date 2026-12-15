@@ -58,6 +58,10 @@ export const familyRouter = createRouter({
       if (data.totalLiabilities !== undefined) updates.totalLiabilities = String(data.totalLiabilities);
       if (data.notes !== undefined) updates.notes = data.notes ?? null;
 
+      if (Object.keys(updates).length === 0) {
+        return { success: true };
+      }
+
       await db.update(familyMembers)
         .set(updates)
         .where(and(eq(familyMembers.id, id), eq(familyMembers.userId, ctx.user.id)));

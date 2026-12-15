@@ -18,7 +18,7 @@
 
    `https://<PROJECT_REF>.supabase.co/auth/v1/callback`
 
-   Example for this project: `https://qnbzkxrmafjemuvzaajk.supabase.co/auth/v1/callback`
+   Example: `https://<YOUR_PROJECT_REF>.supabase.co/auth/v1/callback`
 3. Copy the Client ID and Client Secret.
 
 ### B. Supabase Auth

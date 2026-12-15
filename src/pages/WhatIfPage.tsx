@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,127 +34,14 @@ import {
   Legend,
 } from "recharts";
 
-// ---- Scenario engine ----
-
-interface ScenarioParams {
-  name: string;
-  color: string;
-  monthlyIncome: number;
-  monthlyExpenses: number;
-  currentSavings: number;
-  monthlySip: number;
-  expectedReturn: number;
-  inflationRate: number;
-  incomeGrowth: number;
-  sipStepUp: number;
-  retirementAge: number;
-  currentAge: number;
-  horizonYears: number;
-  lumpsum: number;
-  emiPerMonth: number;
-  emiEndYear: number;
-}
-
-interface YearProjection {
-  year: number;
-  age: number;
-  income: number;
-  expenses: number;
-  savings: number;
-  sipContribution: number;
-  corpus: number;
-  netWorth: number;
-}
-
-function projectScenario(params: ScenarioParams): YearProjection[] {
-  const data: YearProjection[] = [];
-  let income = params.monthlyIncome * 12;
-  let expenses = params.monthlyExpenses * 12;
-  let corpus = params.currentSavings + params.lumpsum;
-  let annualSip = params.monthlySip * 12;
-  const returnRate = params.expectedReturn / 100;
-  const inflationRate = params.inflationRate / 100;
-  const incomeGrowth = params.incomeGrowth / 100;
-  const sipStepUp = params.sipStepUp / 100;
-
-  for (let y = 1; y <= params.horizonYears; y++) {
-    const age = params.currentAge + y;
-    const isRetired = age > params.retirementAge;
-
-    // Post-retirement: income drops to 0, expenses may change
-    if (isRetired) {
-      income = 0;
-    } else {
-      income = income * (1 + incomeGrowth);
-    }
-    expenses = expenses * (1 + inflationRate);
-
-    // EMI deduction
-    let emiAnnual = 0;
-    if (y <= params.emiEndYear && params.emiPerMonth > 0) {
-      emiAnnual = params.emiPerMonth * 12;
-    }
-
-    const netIncome = income - expenses - emiAnnual;
-    const actualSip = isRetired ? 0 : annualSip;
-
-    // Corpus growth = existing corpus * return + new SIP contributions
-    corpus = corpus * (1 + returnRate) + actualSip + Math.max(netIncome, 0);
-
-    // Post-retirement: drawdown from corpus for expenses shortfall
-    if (isRetired && netIncome < 0) {
-      corpus = corpus + netIncome; // netIncome is negative = drawdown
-    }
-
-    const netWorth = Math.max(corpus, 0);
-
-    data.push({
-      year: y,
-      age,
-      income: Math.round(income),
-      expenses: Math.round(expenses + emiAnnual),
-      savings: Math.round(Math.max(netIncome, 0)),
-      sipContribution: Math.round(actualSip),
-      corpus: Math.round(corpus),
-      netWorth: Math.round(netWorth),
-    });
-
-    // Annual step-up on SIP
-    if (!isRetired) {
-      annualSip = annualSip * (1 + sipStepUp);
-    }
-  }
-
-  return data;
-}
+import {
+  type ScenarioParams,
+  SCENARIO_COLORS,
+  defaultParams,
+  projectScenario,
+} from "@/lib/what-if";
 
 // ---- Preset scenarios ----
-
-const SCENARIO_COLORS = [
-  "#1a2744", "#d4a843", "#10b981", "#ef4444", "#8b5cf6", "#3b82f6",
-];
-
-function defaultParams(overrides?: Partial<ScenarioParams>): ScenarioParams {
-  return {
-    name: "Base Case",
-    color: SCENARIO_COLORS[0],
-    monthlyIncome: 100000,
-    monthlyExpenses: 50000,
-    currentSavings: 500000,
-    monthlySip: 15000,
-    expectedReturn: 12,
-    inflationRate: 6,
-    incomeGrowth: 8,
-    sipStepUp: 10,
-    retirementAge: 60,
-    currentAge: 30,
-    horizonYears: 35,
-    lumpsum: 0,
-    emiPerMonth: 0,
-    emiEndYear: 0,
-    ...overrides,
-  };
-}
 
 const PRESETS: { label: string; desc: string; overrides: Partial<ScenarioParams> }[] = [
   {
@@ -393,7 +280,16 @@ function ScenarioPanel({
           label="EMI/month"
           icon={<IndianRupee className="w-3 h-3" />}
           value={params.emiPerMonth}
-          onChange={(v) => set("emiPerMonth", v)}
+          onChange={(v) =>
+            onChange({
+              ...params,
+              emiPerMonth: v,
+              emiEndYear:
+                v > 0 && params.emiEndYear === 0
+                  ? Math.min(10, params.horizonYears)
+                  : params.emiEndYear,
+            })
+          }
           min={0}
           max={200000}
           step={1000}
@@ -452,8 +348,12 @@ function SliderField({
 
 export default function WhatIfPage() {
   const { user } = useAuth({ redirectOnUnauthenticated: true });
-  const { data: userProfile } = trpc.profile.getUserProfile.useQuery(undefined, { enabled: !!user });
-  const { data: financialProfile } = trpc.profile.getFinancialProfile.useQuery(undefined, { enabled: !!user });
+  const { data: userProfile, isLoading: profileLoading } = trpc.profile.getUserProfile.useQuery(
+    undefined,
+    { enabled: !!user },
+  );
+  const { data: financialProfile, isLoading: fpLoading } =
+    trpc.profile.getFinancialProfile.useQuery(undefined, { enabled: !!user });
 
   // Seed base scenario from user's actual data when available
   const baseFromProfile = useMemo<Partial<ScenarioParams>>(() => {
@@ -485,22 +385,26 @@ export default function WhatIfPage() {
     }),
   ]);
 
-  // Re-seed when profile loads
+  // Re-seed once when both profile queries finish loading
   const [seeded, setSeeded] = useState(false);
-  if (!seeded && baseFromProfile.currentAge) {
-    setScenarios([
-      defaultParams({ ...baseFromProfile, name: "Base Case", color: SCENARIO_COLORS[0] }),
-      defaultParams({
-        ...baseFromProfile,
-        name: "Optimistic",
-        color: SCENARIO_COLORS[1],
-        monthlySip: Math.round((baseFromProfile.monthlyIncome ?? 100000) * 0.25),
-        sipStepUp: 15,
-        expectedReturn: 14,
-      }),
-    ]);
-    setSeeded(true);
-  }
+  useEffect(() => {
+    if (profileLoading || fpLoading || seeded || (!userProfile && !financialProfile)) return;
+    const frameId = requestAnimationFrame(() => {
+      setScenarios([
+        defaultParams({ ...baseFromProfile, name: "Base Case", color: SCENARIO_COLORS[0] }),
+        defaultParams({
+          ...baseFromProfile,
+          name: "Optimistic",
+          color: SCENARIO_COLORS[1],
+          monthlySip: Math.round((baseFromProfile.monthlyIncome ?? 100000) * 0.25),
+          sipStepUp: 15,
+          expectedReturn: 14,
+        }),
+      ]);
+      setSeeded(true);
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [profileLoading, fpLoading, seeded, userProfile, financialProfile, baseFromProfile]);
 
   const projections = useMemo(
     () => scenarios.map((s) => ({ params: s, data: projectScenario(s) })),
@@ -584,7 +488,7 @@ export default function WhatIfPage() {
   const baseSummary = summaries[0];
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 p-4 lg:p-8">
+    <div className="max-w-7xl mx-auto space-y-6">
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>

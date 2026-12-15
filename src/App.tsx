@@ -1,7 +1,9 @@
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import { lazy, Suspense, type ReactNode } from "react";
 import { AppLayout } from "./components/Navigation";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useAuth } from "./hooks/useAuth";
+import { TermsPage, PrivacyPage } from "./pages/LegalPages";
 
 const Home = lazy(() => import("./pages/Home"));
 const Login = lazy(() => import("./pages/Login"));
@@ -63,6 +65,8 @@ const router = createBrowserRouter([
   { path: "/login", element: withSuspense(<Login />) },
   { path: "/auth/callback", element: withSuspense(<AuthCallback />) },
   { path: "/reset-password", element: withSuspense(<ResetPassword />) },
+  { path: "/terms", element: <TermsPage /> },
+  { path: "/privacy", element: <PrivacyPage /> },
   {
     element: <AppLayout />,
     children: [
@@ -85,11 +89,15 @@ const router = createBrowserRouter([
       { path: "/recurring", element: withSuspense(<ProtectedRoute><RecurringPage /></ProtectedRoute>) },
       { path: "/family", element: withSuspense(<ProtectedRoute><FamilyPage /></ProtectedRoute>) },
       { path: "/expenses", element: withSuspense(<ProtectedRoute><ExpensesPage /></ProtectedRoute>) },
-      { path: "*", element: withSuspense(<NotFound />) },
     ],
   },
+  { path: "*", element: withSuspense(<NotFound />) },
 ]);
 
 export default function App() {
-  return <RouterProvider router={router} />;
+  return (
+    <ErrorBoundary>
+      <RouterProvider router={router} />
+    </ErrorBoundary>
+  );
 }

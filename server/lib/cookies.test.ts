@@ -41,4 +41,15 @@ describe("getSessionCookieOptions", () => {
     expect(opts.sameSite).toBe("Lax");
     expect(opts.secure).toBe(true);
   });
+
+  it("handles bare localhost, bare 127.0.0.1, and IPv6 loopback", () => {
+    expect(getSessionCookieOptions(makeHeaders("localhost")).secure).toBe(false);
+    expect(getSessionCookieOptions(makeHeaders("127.0.0.1")).secure).toBe(false);
+    expect(getSessionCookieOptions(makeHeaders("[::1]:3000")).secure).toBe(false);
+    expect(getSessionCookieOptions(makeHeaders("[::1]")).secure).toBe(false);
+  });
+
+  it("does not treat localhost subdomains as localhost", () => {
+    expect(getSessionCookieOptions(makeHeaders("localhost.evil.com")).secure).toBe(true);
+  });
 });

@@ -6,6 +6,12 @@ import { displayNameFromSupabaseUser, normalizeAuthEmail } from "./supabase-auth
 
 type Db = Awaited<ReturnType<typeof ensureDbReady>>;
 
+function isUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; cause?: { code?: unknown } };
+  return e.code === "23505" || e.cause?.code === "23505";
+}
+
 export const OAUTH_MESSAGES = {
   notConfigured: "Google sign-in is not configured on this server.",
   invalidToken: "Google sign-in failed. Please try again.",
@@ -109,20 +115,68 @@ export async function linkOrCreateLocalUserFromSupabase(
     };
   }
 
-  const [inserted] = await db
-    .insert(localUsers)
-    .values({
-      email,
-      passwordHash: null,
-      supabaseUserId,
-      name,
-    })
-    .returning();
+  try {
+    const [inserted] = await db
+      .insert(localUsers)
+      .values({
+        email,
+        passwordHash: null,
+        supabaseUserId,
+        name,
+      })
+      .returning();
 
-  return {
-    ok: true,
-    user: inserted,
-    isNewUser: true,
-    needsProfileSetup: true,
-  };
+    return {
+      ok: true,
+      user: inserted,
+      isNewUser: true,
+      needsProfileSetup: true,
+    };
+  } catch (err) {
+    if (!isUniqueViolation(err)) {
+      throw err;
+    }
+
+    // Concurrent OAuth or email/password registration won the race — recover cleanly.
+    const racedBySupabase = await db.query.localUsers.findFirst({
+      where: eq(localUsers.supabaseUserId, supabaseUserId),
+    });
+    if (racedBySupabase) {
+      const profile = await db.query.userProfiles.findFirst({
+        where: eq(userProfiles.userId, racedBySupabase.id),
+      });
+      return {
+        ok: true,
+        user: racedBySupabase,
+        isNewUser: false,
+        needsProfileSetup: !profile,
+      };
+    }
+
+    const racedByEmail = await db.query.localUsers.findFirst({
+      where: sql`lower(${localUsers.email}) = ${email}`,
+    });
+    if (racedByEmail) {
+      if (racedByEmail.supabaseUserId && racedByEmail.supabaseUserId !== supabaseUserId) {
+        return { ok: false, error: OAUTH_MESSAGES.conflict };
+      }
+      if (!racedByEmail.supabaseUserId) {
+        await db
+          .update(localUsers)
+          .set({ supabaseUserId, lastSignInAt: new Date() })
+          .where(eq(localUsers.id, racedByEmail.id));
+      }
+      const profile = await db.query.userProfiles.findFirst({
+        where: eq(userProfiles.userId, racedByEmail.id),
+      });
+      return {
+        ok: true,
+        user: { ...racedByEmail, supabaseUserId },
+        isNewUser: false,
+        needsProfileSetup: !profile,
+      };
+    }
+
+    return { ok: false, error: OAUTH_MESSAGES.conflict };
+  }
 }

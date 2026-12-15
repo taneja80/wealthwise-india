@@ -149,4 +149,25 @@ describe("compareTaxRegimes", () => {
     expect(result.nextSteps.some((s) => s.id === "switch-regime")).toBe(false);
     expect(result.nextSteps.some((s) => s.id === "ask-advisor")).toBe(true);
   });
+
+  it("applies Section 87A marginal relief just above ₹12L taxable income in the new regime", () => {
+    // Annual income ₹12,85,000 - ₹75,000 std deduction = ₹12,10,000 taxable (₹10,000 over ₹12L)
+    const result = compareTaxRegimes(1_285_000, {
+      regime: "new",
+    });
+
+    expect(result.newRegime.taxableIncome).toBe(1_210_000);
+    // Without marginal relief, tax would be ₹61,500 + 4% = ₹63,960. With relief: ₹10,000 + 4% = ₹10,400.
+    expect(result.newRegime.taxPayable).toBe(10_400);
+  });
+
+  it("applies surcharge for high incomes above ₹50L", () => {
+    const low = compareTaxRegimes(5_075_000, { regime: "new" }); // taxable ₹50L (no surcharge)
+    const high = compareTaxRegimes(6_075_000, { regime: "new" }); // taxable ₹60L (10% surcharge)
+
+    // Base slab tax on ₹50L = ₹1,080,000 -> +4% cess = ₹1,123,200
+    expect(low.newRegime.taxPayable).toBe(1_123_200);
+    // Base slab tax on ₹60L = ₹1,380,000 -> +10% surcharge = ₹1,518,000 -> +4% cess = ₹1,578,720
+    expect(high.newRegime.taxPayable).toBe(1_578_720);
+  });
 });

@@ -10,20 +10,36 @@ import {
   taxProfiles,
   retirementModels,
   netWorthSnapshots,
+  recurringTransactions,
+  familyMembers,
+  expenseBreakdown,
 } from "@db/schema";
 import { eq } from "drizzle-orm";
 
-function toCsvRow(values: (string | number | boolean | null | undefined)[]): string {
-  return values
-    .map((v) => {
-      if (v === null || v === undefined) return "";
-      const str = String(v);
-      if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-        return `"${str.replace(/"/g, '""')}"`;
-      }
-      return str;
-    })
-    .join(",");
+const NUMERIC_LITERAL_RE = /^[+-]?\d+(\.\d+)?$/;
+const CSV_FORMULA_PREFIX_RE = /^[\t\r ]*[=+\-@\t\r]/;
+
+/**
+ * Format and sanitize a single CSV cell per RFC 4180 while neutralizing
+ * spreadsheet formula injection (CWE-1236) on non-numeric strings.
+ */
+export function sanitizeCsvCell(v: string | number | boolean | null | undefined): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+
+  let str = String(v);
+  if (!NUMERIC_LITERAL_RE.test(str.trim()) && CSV_FORMULA_PREFIX_RE.test(str)) {
+    str = `'${str}`;
+  }
+
+  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function toCsvRow(values: (string | number | boolean | null | undefined)[]): string {
+  return values.map(sanitizeCsvCell).join(",");
 }
 
 function toCsv(headers: string[], rows: (string | number | boolean | null | undefined)[][]): string {
@@ -39,24 +55,48 @@ export const exportRouter = createRouter({
     const userId = ctx.user.id;
 
     // Fetch all data in parallel
-    const [profile, fProfile, goalList, cashFlows, holdings, allocations, tax, retirement, snapshots] =
-      await Promise.all([
-        db.query.userProfiles.findFirst({ where: eq(userProfiles.userId, userId) }),
-        db.query.financialProfiles.findFirst({ where: eq(financialProfiles.userId, userId) }),
-        db.query.goals.findMany({ where: eq(goals.userId, userId) }),
-        db.query.cashFlowProjections.findMany({
-          where: eq(cashFlowProjections.userId, userId),
-          orderBy: (cf, { asc }) => [asc(cf.year)],
-        }),
-        db.query.assetHoldings.findMany({ where: eq(assetHoldings.userId, userId) }),
-        db.query.investmentAllocations.findMany({ where: eq(investmentAllocations.userId, userId) }),
-        db.query.taxProfiles.findFirst({ where: eq(taxProfiles.userId, userId) }),
-        db.query.retirementModels.findFirst({ where: eq(retirementModels.userId, userId) }),
-        db.query.netWorthSnapshots.findMany({
-          where: eq(netWorthSnapshots.userId, userId),
-          orderBy: (s, { asc }) => [asc(s.date)],
-        }),
-      ]);
+    const [
+      profile,
+      fProfile,
+      goalList,
+      cashFlows,
+      holdings,
+      allocations,
+      tax,
+      retirement,
+      snapshots,
+      recurring,
+      family,
+      expenses,
+    ] = await Promise.all([
+      db.query.userProfiles.findFirst({ where: eq(userProfiles.userId, userId) }),
+      db.query.financialProfiles.findFirst({ where: eq(financialProfiles.userId, userId) }),
+      db.query.goals.findMany({ where: eq(goals.userId, userId) }),
+      db.query.cashFlowProjections.findMany({
+        where: eq(cashFlowProjections.userId, userId),
+        orderBy: (cf, { asc }) => [asc(cf.year)],
+      }),
+      db.query.assetHoldings.findMany({ where: eq(assetHoldings.userId, userId) }),
+      db.query.investmentAllocations.findMany({ where: eq(investmentAllocations.userId, userId) }),
+      db.query.taxProfiles.findFirst({ where: eq(taxProfiles.userId, userId) }),
+      db.query.retirementModels.findFirst({ where: eq(retirementModels.userId, userId) }),
+      db.query.netWorthSnapshots.findMany({
+        where: eq(netWorthSnapshots.userId, userId),
+        orderBy: (s, { asc }) => [asc(s.date)],
+      }),
+      db.query.recurringTransactions.findMany({
+        where: eq(recurringTransactions.userId, userId),
+        orderBy: (r, { asc }) => [asc(r.dueDay)],
+      }),
+      db.query.familyMembers.findMany({
+        where: eq(familyMembers.userId, userId),
+        orderBy: (f, { asc }) => [asc(f.createdAt)],
+      }),
+      db.query.expenseBreakdown.findMany({
+        where: eq(expenseBreakdown.userId, userId),
+        orderBy: (e, { asc }) => [asc(e.month), asc(e.category)],
+      }),
+    ]);
 
     const sections: string[] = [];
 
@@ -202,7 +242,7 @@ export const exportRouter = createRouter({
       sections.push("\n--- TAX PROFILE ---");
       sections.push(
         toCsv(
-          ["Regime", "80C", "80D Self", "80D Parents", "80CCD(1B)", "24(b)", "80E", "80G", "HRA", "LTA", "NPS", "PPF", "EPF", "Health Insurance"],
+          ["Regime", "80C", "80D Self", "80D Parents", "80CCD(1B)", "24(b)", "80E", "80G", "HRA", "LTA", "NPS", "PPF", "EPF", "Health Insurance", "Parents Senior Citizen"],
           [
             [
               tax.regime,
@@ -219,6 +259,7 @@ export const exportRouter = createRouter({
               tax.hasPpf,
               tax.hasEpf,
               tax.hasHealthInsurance,
+              tax.parentsSeniorCitizen,
             ],
           ],
         ),
@@ -254,6 +295,58 @@ export const exportRouter = createRouter({
               retirement.rentalIncomePostRetirement,
             ],
           ],
+        ),
+      );
+    }
+
+    // --- Recurring Transactions ---
+    if (recurring.length > 0) {
+      sections.push("\n--- RECURRING TRANSACTIONS ---");
+      sections.push(
+        toCsv(
+          ["Name", "Type", "Amount", "Frequency", "Due Day", "Start Date", "End Date", "Auto Pay", "Notes"],
+          recurring.map((r) => [
+            r.name,
+            r.type,
+            r.amount,
+            r.frequency,
+            r.dueDay,
+            r.startDate,
+            r.endDate,
+            r.autoPay,
+            r.notes,
+          ]),
+        ),
+      );
+    }
+
+    // --- Family Members ---
+    if (family.length > 0) {
+      sections.push("\n--- FAMILY MEMBERS ---");
+      sections.push(
+        toCsv(
+          ["Name", "Relation", "Age", "Monthly Income", "Monthly Expenses", "Total Assets", "Total Liabilities", "Notes"],
+          family.map((f) => [
+            f.name,
+            f.relation,
+            f.age,
+            f.monthlyIncome,
+            f.monthlyExpenses,
+            f.totalAssets,
+            f.totalLiabilities,
+            f.notes,
+          ]),
+        ),
+      );
+    }
+
+    // --- Expense Breakdown ---
+    if (expenses.length > 0) {
+      sections.push("\n--- EXPENSE BREAKDOWN ---");
+      sections.push(
+        toCsv(
+          ["Month", "Category", "Amount", "Notes"],
+          expenses.map((e) => [e.month, e.category, e.amount, e.notes]),
         ),
       );
     }
