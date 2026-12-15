@@ -26,6 +26,7 @@ import {
   MessageSquare,
   GitCompareArrows,
   WalletCards,
+  Globe,
 } from "lucide-react";
 import {
   AreaChart,
@@ -41,8 +42,9 @@ import {
   LineChart,
   Line,
 } from "recharts";
-import { formatCurrency, formatCompact } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 import { PlanJourney } from "@/components/PlanJourney";
+import { MultiLocationComparator } from "@/components/retirement/MultiLocationComparator";
 import { toast } from "sonner";
 
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
@@ -66,11 +68,13 @@ const CustomTooltip = ({
   payload,
   label,
   labelPrefix = "Year",
+  formatAmount,
 }: {
   active?: boolean;
   payload?: any[];
   label?: string | number;
   labelPrefix?: string;
+  formatAmount: (v: number) => string;
 }) => {
   if (!active || !payload) return null;
   return (
@@ -82,7 +86,7 @@ const CustomTooltip = ({
         <p key={i} className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
           <span className="text-muted-foreground">{entry.name}:</span>
-          <span className="font-medium">{formatCurrency(entry.value)}</span>
+          <span className="font-medium">{formatAmount(entry.value)}</span>
         </p>
       ))}
     </div>
@@ -92,9 +96,12 @@ const CustomTooltip = ({
 export default function RetirementPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const { format: formatDisplay, formatCompact: formatDisplayCompact, currency: displayCurrency } =
+    useDisplayCurrency();
   const { data: model } = trpc.retirement.getModel.useQuery();
   const { data: calculation } = trpc.retirement.calculate.useQuery();
   const { data: monteCarlo } = trpc.retirement.monteCarlo.useQuery();
+  const { data: multiPlan } = trpc.retirement.getMultiLocationPlan.useQuery();
   const { data: fProfile } = trpc.profile.getFinancialProfile.useQuery();
   const { data: uProfile } = trpc.profile.getUserProfile.useQuery();
   const { data: goals } = trpc.goals.list.useQuery();
@@ -138,6 +145,7 @@ export default function RetirementPage() {
       utils.retirement.getModel.invalidate();
       utils.retirement.calculate.invalidate();
       utils.retirement.monteCarlo.invalidate();
+      utils.retirement.getMultiLocationPlan.invalidate();
       toast.success("Retirement plan updated");
     },
     onError: (err) => {
@@ -174,9 +182,20 @@ export default function RetirementPage() {
             <h1 className="text-2xl font-bold text-[#0f1a2e]">Retirement Planning</h1>
           </div>
           <p className="text-muted-foreground">
-            Model corpus need, monthly SIP, healthcare inflation, and Monte Carlo outcomes
+            Model corpus need, 3-bucket reserves, cross-border destinations, and Monte Carlo outcomes ({displayCurrency} view)
           </p>
         </motion.div>
+
+        <Tabs defaultValue="core" className="space-y-4">
+          <TabsList>
+            <TabsTrigger value="core">Core Plan &amp; Monte Carlo</TabsTrigger>
+            <TabsTrigger value="multi-location" className="gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-[#d4a843]" />
+              Multi-Location &amp; 3-Bucket
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="core" className="space-y-6 mt-0">
 
         {missingBasics && (
           <Card className="border-dashed border-2">
@@ -213,14 +232,14 @@ export default function RetirementPage() {
                   <Card className="cursor-help border-[#d4a843]/20 bg-[#d4a843]/5">
                     <CardContent className="p-4">
                       <p className="text-xs text-muted-foreground">Corpus Needed</p>
-                      <p className="text-xl font-bold text-[#d4a843]">{formatCompact(summary.corpusNeeded)}</p>
+                      <p className="text-xl font-bold text-[#d4a843]">{formatDisplayCompact(summary.corpusNeeded)}</p>
                       <p className="text-xs text-muted-foreground">at age {summary.retirementAge}</p>
                     </CardContent>
                   </Card>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="text-xs">
                   <p>Total corpus needed using 3.5% safe withdrawal rule</p>
-                  <p>Full value: {formatCurrency(summary.corpusNeeded)}</p>
+                  <p>Full value: {formatDisplay(summary.corpusNeeded)}</p>
                 </TooltipContent>
               </Tooltip>
               <Tooltip>
@@ -228,7 +247,7 @@ export default function RetirementPage() {
                   <Card className="cursor-help">
                     <CardContent className="p-4">
                       <p className="text-xs text-muted-foreground">Current Assets</p>
-                      <p className="text-xl font-bold text-[#0f1a2e]">{formatCompact(summary.currentAssets)}</p>
+                      <p className="text-xl font-bold text-[#0f1a2e]">{formatDisplayCompact(summary.currentAssets)}</p>
                     </CardContent>
                   </Card>
                 </TooltipTrigger>
@@ -240,7 +259,7 @@ export default function RetirementPage() {
                     <CardContent className="p-4">
                       <p className="text-xs text-muted-foreground">Gap to Fill</p>
                       <p className={`text-xl font-bold ${summary.corpusGap > 0 ? "text-red-500" : "text-emerald-600"}`}>
-                        {formatCompact(summary.corpusGap)}
+                        {formatDisplayCompact(summary.corpusGap)}
                       </p>
                     </CardContent>
                   </Card>
@@ -254,7 +273,7 @@ export default function RetirementPage() {
                   <Card className="cursor-help">
                     <CardContent className="p-4">
                       <p className="text-xs text-muted-foreground">Monthly SIP Needed</p>
-                      <p className="text-xl font-bold text-blue-600">{formatCurrency(summary.monthlySavingsNeeded)}</p>
+                      <p className="text-xl font-bold text-blue-600">{formatDisplay(summary.monthlySavingsNeeded)}</p>
                     </CardContent>
                   </Card>
                 </TooltipTrigger>
@@ -351,7 +370,7 @@ export default function RetirementPage() {
                   {(summary.monthlyPension > 0 || summary.monthlyRentalIncome > 0) && (
                     <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200">
                       <p className="text-xs text-emerald-600">Monthly Income Sources</p>
-                      <p className="font-semibold text-emerald-700">{formatCurrency(summary.monthlyPension + summary.monthlyRentalIncome)}</p>
+                      <p className="font-semibold text-emerald-700">{formatDisplay(summary.monthlyPension + summary.monthlyRentalIncome)}</p>
                       <p className="text-xs text-emerald-600">Reduces corpus needed</p>
                     </div>
                   )}
@@ -390,8 +409,8 @@ export default function RetirementPage() {
                             </defs>
                             <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                             <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
-                            <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatCompact(v)} />
-                            <ReTooltip content={<CustomTooltip />} />
+                            <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatDisplayCompact(v)} />
+                            <ReTooltip content={<CustomTooltip formatAmount={formatDisplay} />} />
                             <Legend />
                             <Area type="monotone" dataKey="annualIncome" name="Annual Income" stroke="#10b981" strokeWidth={2} fill="transparent" />
                             <Area type="monotone" dataKey="annualExpense" name="Annual Expenses" stroke="#ef4444" strokeWidth={2} fill="url(#expenseGrad)" />
@@ -420,8 +439,8 @@ export default function RetirementPage() {
                             <LineChart data={postRetirement}>
                               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                               <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
-                              <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatCompact(v)} />
-                              <ReTooltip content={<CustomTooltip labelPrefix="Age" />} />
+                              <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatDisplayCompact(v)} />
+                              <ReTooltip content={<CustomTooltip labelPrefix="Age" formatAmount={formatDisplay} />} />
                               <Legend />
                               <Line type="monotone" dataKey="monthlyExpense" name="Monthly Expense" stroke="#ef4444" strokeWidth={2} dot={false} />
                               <Line type="monotone" dataKey="monthlyPension" name="Pension" stroke="#10b981" strokeWidth={2} dot={false} />
@@ -445,8 +464,8 @@ export default function RetirementPage() {
                             <BarChart data={postRetirement}>
                               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                               <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
-                              <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatCompact(v)} />
-                              <ReTooltip content={<CustomTooltip labelPrefix="Age" />} />
+                              <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatDisplayCompact(v)} />
+                              <ReTooltip content={<CustomTooltip labelPrefix="Age" formatAmount={formatDisplay} />} />
                               <Bar dataKey="annualShortfall" name="Annual Shortfall" fill="#ef4444" radius={[4, 4, 0, 0]} />
                             </BarChart>
                           </ResponsiveContainer>
@@ -469,7 +488,7 @@ export default function RetirementPage() {
                           {monteCarlo.successRate}%
                         </p>
                         <p className="text-sm text-muted-foreground mt-1">
-                          Target: {formatCompact(monteCarlo.corpusTarget)} · Based on 1000 simulations
+                          Target: {formatDisplayCompact(monteCarlo.corpusTarget)} · Based on 1000 simulations
                         </p>
                       </CardContent>
                     </Card>
@@ -486,7 +505,7 @@ export default function RetirementPage() {
                         <Card key={p.label}>
                           <CardContent className="p-3 text-center">
                             <p className="text-[10px] text-muted-foreground leading-tight">{p.label}</p>
-                            <p className={`text-sm font-bold ${p.color}`}>{formatCompact(p.value)}</p>
+                            <p className={`text-sm font-bold ${p.color}`}>{formatDisplayCompact(p.value)}</p>
                           </CardContent>
                         </Card>
                       ))}
@@ -516,8 +535,8 @@ export default function RetirementPage() {
                               </defs>
                               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                               <XAxis dataKey="age" stroke="#94a3b8" fontSize={12} label={{ value: "Age", position: "insideBottom", offset: -5 }} />
-                              <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={(v) => formatCompact(v)} />
-                              <ReTooltip content={<CustomTooltip labelPrefix="Age" />} />
+                              <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={(v) => formatDisplayCompact(v)} />
+                              <ReTooltip content={<CustomTooltip labelPrefix="Age" formatAmount={formatDisplay} />} />
                               <Legend />
                               <Area type="monotone" dataKey="p10" name="10th %ile" stroke="#e5e7eb" strokeWidth={1} fill="url(#mc_p10_90)" strokeDasharray="4 2" />
                               <Area type="monotone" dataKey="p25" name="25th %ile" stroke="#a5b4fc" strokeWidth={1} fill="url(#mc_p25_75)" strokeDasharray="4 2" />
@@ -544,6 +563,24 @@ export default function RetirementPage() {
             </Tabs>
           </motion.div>
         </div>
+          </TabsContent>
+
+          <TabsContent value="multi-location" className="mt-0">
+            {multiPlan ? (
+              <MultiLocationComparator
+                initialData={multiPlan}
+                retirementAge={form.retirementAge}
+                lifeExpectancy={form.lifeExpectancy}
+              />
+            ) : (
+              <Card>
+                <CardContent className="p-8 text-center text-muted-foreground">
+                  Complete your Financial Profile first to run the Multi-Location &amp; 3-Bucket retirement simulator.
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+        </Tabs>
 
         {summary && (
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.35 }}>

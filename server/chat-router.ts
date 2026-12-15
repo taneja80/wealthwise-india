@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
-import { chatMessages, userProfiles, financialProfiles, goals as goalsTable, assetHoldings } from "@db/schema";
+import { chatMessages, userProfiles, financialProfiles, goals as goalsTable, assetHoldings, retirementModels } from "@db/schema";
 import { eq, sql } from "drizzle-orm";
 import { enforceRateLimit, RateLimits } from "./lib/rate-limit";
 import { generateChatCompletion } from "./lib/llm";
@@ -33,8 +33,14 @@ function buildFinancialContext(
     accountType?: string | null;
     terPercent?: string | null;
   }>,
+  retirement?: {
+    retirementAge: number | null;
+    lifeExpectancy: number | null;
+    carveOutReserves?: Array<{ name: string; amountInr: number }> | null;
+    destinationScenarios?: Array<{ name: string; currency: string; housingMode: string }> | null;
+  } | null,
 ): string {
-  if (!profile && !financial && userGoals.length === 0 && holdings.length === 0) {
+  if (!profile && !financial && userGoals.length === 0 && holdings.length === 0 && !retirement) {
     return "";
   }
 
@@ -84,6 +90,20 @@ function buildFinancialContext(
     if (analytics.fees.weightedTerPct !== null) {
       parts.push(`Weighted TER: ${analytics.fees.weightedTerPct}% (${analytics.fees.highFeeHoldings.length} high-fee >=1% holdings, est. 10y fee drag ₹${analytics.fees.tenYearFeeDragInr.toLocaleString("en-IN")}).`);
     }
+  }
+
+  if (retirement) {
+    const reserveSum = (retirement.carveOutReserves ?? []).reduce((s, r) => s + Number(r.amountInr ?? 0), 0);
+    const destStr = (retirement.destinationScenarios ?? [])
+      .map((d) => `${d.name} (${d.currency}, ${d.housingMode})`)
+      .join(", ");
+    const retParts = [
+      `retire age ${retirement.retirementAge ?? 60}`,
+      `life expectancy ${retirement.lifeExpectancy ?? 85}`,
+    ];
+    if (reserveSum > 0) retParts.push(`carve-out reserves ₹${reserveSum.toLocaleString("en-IN")} (today's terms)`);
+    if (destStr) retParts.push(`target destinations: ${destStr}`);
+    parts.push(`Retirement plan: ${retParts.join("; ")}.`);
   }
 
   parts.push("--- END CONTEXT ---");
@@ -142,14 +162,15 @@ export const chatRouter = createRouter({
       });
 
       // Fetch user's financial data for context-aware advice
-      const [profile, financial, userGoals, holdings] = await Promise.all([
+      const [profile, financial, userGoals, holdings, retirement] = await Promise.all([
         db.query.userProfiles.findFirst({ where: eq(userProfiles.userId, ctx.user.id) }),
         db.query.financialProfiles.findFirst({ where: eq(financialProfiles.userId, ctx.user.id) }),
         db.query.goals.findMany({ where: eq(goalsTable.userId, ctx.user.id) }),
         db.query.assetHoldings.findMany({ where: eq(assetHoldings.userId, ctx.user.id) }),
+        db.query.retirementModels.findFirst({ where: eq(retirementModels.userId, ctx.user.id) }),
       ]);
 
-      const financialContext = buildFinancialContext(profile, financial, userGoals, holdings);
+      const financialContext = buildFinancialContext(profile, financial, userGoals, holdings, retirement);
 
       const systemPrompt = `You are WealthWise, a professional financial planning advisor specialized in Indian personal finance. You provide advice on:
 - Goal-based financial planning (retirement, education, home buying, etc.)
