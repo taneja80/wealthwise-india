@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { createRouter, publicQuery } from "./middleware";
+import { createRouter, publicQuery, authedQuery } from "./middleware";
 import { ensureDbReady } from "./queries/connection";
 import { localUsers, passwordResetTokens } from "@db/schema";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
@@ -287,6 +287,8 @@ export const localAuthRouter = createRouter({
       email: user.email,
       name: user.name,
       role: user.role,
+      hasPassword: Boolean(user.passwordHash),
+      hasGoogleLink: Boolean(user.supabaseUserId),
       avatar: null,
       createdAt: user.createdAt,
       lastSignInAt: user.lastSignInAt,
@@ -386,5 +388,64 @@ export const localAuthRouter = createRouter({
       // Force re-login with the new password.
       clearLocalAuthCookie(ctx.resHeaders, ctx.req.headers);
       return { success: true as const, message: AUTH_MESSAGES.resetSuccess };
+    }),
+
+  /** Change (or set, for OAuth-only users) password while logged in. */
+  changePassword: authedQuery
+    .input(
+      z.object({
+        currentPassword: z.string().max(200).optional(),
+        newPassword: strongPassword,
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      enforceRateLimit(ctx, "auth", RateLimits.auth);
+
+      const db = await ensureDbReady();
+      const user = await db.query.localUsers.findFirst({
+        where: eq(localUsers.id, ctx.user.id),
+      });
+      if (!user) {
+        return { success: false as const, error: "Account not found." };
+      }
+
+      if (user.passwordHash) {
+        if (!input.currentPassword) {
+          return { success: false as const, error: "Current password is required." };
+        }
+        const ok = await bcrypt.compare(input.currentPassword, user.passwordHash);
+        if (!ok) {
+          return { success: false as const, error: "Current password is incorrect." };
+        }
+        if (input.currentPassword === input.newPassword) {
+          return {
+            success: false as const,
+            error: "New password must be different from your current password.",
+          };
+        }
+      }
+
+      const newHash = await bcrypt.hash(input.newPassword, 12);
+      const now = new Date();
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(localUsers)
+          .set({ passwordHash: newHash, updatedAt: now })
+          .where(eq(localUsers.id, user.id));
+
+        await tx
+          .update(passwordResetTokens)
+          .set({ usedAt: now })
+          .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
+      });
+
+      const token = await createToken(user.id, user.email, user.role, newHash);
+      setLocalAuthCookie(ctx.resHeaders, ctx.req.headers, token);
+
+      return {
+        success: true as const,
+        message: "Password updated. Other active sessions have been signed out.",
+      };
     }),
 });

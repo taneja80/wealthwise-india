@@ -13,6 +13,7 @@ import {
   recurringTransactions,
   familyMembers,
   expenseBreakdown,
+  nomineeRegistry,
 } from "@db/schema";
 import { eq } from "drizzle-orm";
 
@@ -68,6 +69,7 @@ export const exportRouter = createRouter({
       recurring,
       family,
       expenses,
+      nominees,
     ] = await Promise.all([
       db.query.userProfiles.findFirst({ where: eq(userProfiles.userId, userId) }),
       db.query.financialProfiles.findFirst({ where: eq(financialProfiles.userId, userId) }),
@@ -95,6 +97,10 @@ export const exportRouter = createRouter({
       db.query.expenseBreakdown.findMany({
         where: eq(expenseBreakdown.userId, userId),
         orderBy: (e, { asc }) => [asc(e.month), asc(e.category)],
+      }),
+      db.query.nomineeRegistry.findMany({
+        where: eq(nomineeRegistry.userId, userId),
+        orderBy: (n, { asc }) => [asc(n.country), asc(n.institution)],
       }),
     ]);
 
@@ -428,6 +434,26 @@ export const exportRouter = createRouter({
         toCsv(
           ["Month", "Category", "Amount", "Notes"],
           expenses.map((e) => [e.month, e.category, e.amount, e.notes]),
+        ),
+      );
+    }
+
+    // --- Estate & Nominee Registry ---
+    if (nominees.length > 0) {
+      sections.push("\n--- ESTATE & NOMINEE REGISTRY ---");
+      sections.push(
+        toCsv(
+          ["Institution", "Account Type", "Country", "Nominee Name", "Relationship", "Share (%)", "Verified Date", "Notes"],
+          nominees.map((n) => [
+            n.institution,
+            n.accountType,
+            n.country,
+            n.nomineeName,
+            n.relationship,
+            n.nomineeSharePct,
+            n.verifiedAt,
+            n.contactOrNotes,
+          ]),
         ),
       );
     }
