@@ -16,6 +16,8 @@ import {
 import { motion } from "framer-motion";
 import { ArrowRight, ArrowLeft, User, CheckCircle2, Info } from "lucide-react";
 import { toast } from "sonner";
+import { COUNTRIES, RESIDENCY_STATUSES, SUPPORTED_CURRENCIES } from "@contracts/constants";
+import { useDisplayCurrency } from "@/providers/currency";
 
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   return (
@@ -37,6 +39,7 @@ export default function ProfileSetup() {
   useAuth({ redirectOnUnauthenticated: true });
   const navigate = useNavigate();
   const utils = trpc.useUtils();
+  const { setCurrency } = useDisplayCurrency();
   const [step, setStep] = useState(1);
 
   const [formData, setFormData] = useState({
@@ -45,6 +48,9 @@ export default function ProfileSetup() {
     familyStatus: "single" as const,
     dependents: "0",
     city: "",
+    residencyStatus: "resident" as "resident" | "nri" | "rnor" | "oci",
+    residenceCountry: "IN",
+    displayCurrency: "INR",
   });
 
   // Prefill with the saved profile so revisiting this page doesn't wipe existing data
@@ -58,6 +64,9 @@ export default function ProfileSetup() {
         familyStatus: (existingProfile.familyStatus ?? "single") as typeof prev.familyStatus,
         dependents: prev.dependents !== "0" ? prev.dependents : String(existingProfile.dependents ?? 0),
         city: prev.city || existingProfile.city || "",
+        residencyStatus: (existingProfile.residencyStatus ?? "resident") as typeof prev.residencyStatus,
+        residenceCountry: existingProfile.residenceCountry ?? prev.residenceCountry,
+        displayCurrency: existingProfile.displayCurrency ?? prev.displayCurrency,
       }));
     });
     return () => cancelAnimationFrame(frameId);
@@ -65,6 +74,7 @@ export default function ProfileSetup() {
 
   const createProfile = trpc.profile.createUserProfile.useMutation({
     onSuccess: () => {
+      setCurrency(formData.displayCurrency);
       utils.profile.getUserProfile.invalidate();
       if (step === 1) {
         setStep(2);
@@ -80,6 +90,9 @@ export default function ProfileSetup() {
       familyStatus: formData.familyStatus,
       dependents: Number(formData.dependents),
       city: formData.city || undefined,
+      residencyStatus: formData.residencyStatus,
+      residenceCountry: formData.residenceCountry,
+      displayCurrency: formData.displayCurrency,
     });
   };
 
@@ -184,10 +197,55 @@ export default function ProfileSetup() {
                     <TooltipLabel label="City (Optional)" tip="Your city helps estimate cost of living adjustments for expense projections" />
                     <Input
                       id="city"
-                      placeholder="Mumbai, Bangalore, Delhi..."
+                      placeholder="Mumbai, Bangalore, Hong Kong, Singapore..."
                       value={formData.city}
                       onChange={(e) => setFormData({ ...formData, city: e.target.value })}
                     />
+                  </div>
+
+                  <div className="grid sm:grid-cols-3 gap-3 pt-1">
+                    <div className="space-y-2">
+                      <TooltipLabel label="Residency Status" tip="Your Indian tax residency helps personalize repatriation and cross-border portfolio insights" />
+                      <Select
+                        value={formData.residencyStatus}
+                        onValueChange={(v) => setFormData({ ...formData, residencyStatus: v as typeof formData.residencyStatus })}
+                      >
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {RESIDENCY_STATUSES.map((r) => (
+                            <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <TooltipLabel label="Country" tip="Where you currently live and work" />
+                      <Select
+                        value={formData.residenceCountry}
+                        onValueChange={(v) => setFormData({ ...formData, residenceCountry: v })}
+                      >
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {COUNTRIES.map((c) => (
+                            <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <TooltipLabel label="Display Currency" tip="Preferred currency for portfolio & dashboard headlines (you can switch anytime in the sidebar)" />
+                      <Select
+                        value={formData.displayCurrency}
+                        onValueChange={(v) => setFormData({ ...formData, displayCurrency: v })}
+                      >
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {SUPPORTED_CURRENCIES.map((c) => (
+                            <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
                   </div>
 
                   <div className="flex gap-3 pt-2">

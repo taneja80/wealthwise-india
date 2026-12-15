@@ -49,6 +49,9 @@ import {
   Upload,
   ArrowRight,
   PieChart,
+  Globe,
+  ShieldAlert,
+  Building2,
 } from "lucide-react";
 import {
   AreaChart,
@@ -63,7 +66,13 @@ import {
   Scatter,
   Cell,
 } from "recharts";
-import { formatCurrency, formatCompact } from "@/lib/format";
+import {
+  ACCOUNT_TYPES,
+  ACCOUNT_TYPE_LABELS,
+  COUNTRIES,
+  SUPPORTED_CURRENCIES,
+} from "@contracts/constants";
+import { useDisplayCurrency } from "@/providers/currency";
 
 const assetClassColors: Record<string, string> = {
   equity: "#1a2744",
@@ -93,16 +102,26 @@ const taxTreatmentLabels: Record<string, string> = {
   epf_tax_deferred: "EPF (Tax Deferred)",
 };
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+const CustomTooltip = ({
+  active,
+  payload,
+  label,
+  formatVal,
+}: {
+  active?: boolean;
+  payload?: Array<{ color?: string; name?: string; value?: number }>;
+  label?: string | number;
+  formatVal: (v: number) => string;
+}) => {
   if (!active || !payload) return null;
   return (
     <div className="bg-white p-3 rounded-lg shadow-lg border border-border/50 text-sm">
       <p className="font-medium mb-1">Year {label}</p>
-      {payload.map((entry: any, i: number) => (
+      {payload.map((entry, i) => (
         <p key={i} className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
           <span className="text-muted-foreground">{entry.name}:</span>
-          <span className="font-medium">{formatCurrency(entry.value)}</span>
+          <span className="font-medium">{formatVal(Number(entry.value ?? 0))}</span>
         </p>
       ))}
     </div>
@@ -112,7 +131,10 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 export default function AssetPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const { currency: displayCurrency, format, formatCompact: formatDispCompact, formatNative } =
+    useDisplayCurrency();
   const { data: holdings } = trpc.asset.listHoldings.useQuery();
+  const { data: analytics } = trpc.asset.portfolioAnalytics.useQuery();
   const { data: projections } = trpc.asset.projectByAssetClass.useQuery();
   const { data: frontier } = trpc.asset.getEfficientFrontier.useQuery();
   const { data: gapReport } = trpc.allocation.compareToHoldings.useQuery();
@@ -129,22 +151,34 @@ export default function AssetPage() {
     assetClass: "equity" | "debt" | "gold" | "real_estate" | "liquid" | "international";
     instrument: string;
     currentValue: string;
+    investedAmount: string;
     monthlySip: string;
     expectedReturn: string;
     taxTreatment: "equity_ltcg" | "debt_interest" | "debt_ltcg" | "gold_ltcg" | "real_estate_ltcg" | "tax_free" | "epf_tax_deferred";
     schemeCode: string;
     units: string;
     ticker: string;
+    currency: string;
+    platform: string;
+    country: string;
+    accountType: "resident" | "nre" | "nro" | "offshore" | "pension";
+    terPercent: string;
   }>({
     assetClass: "equity",
     instrument: "",
     currentValue: "",
+    investedAmount: "",
     monthlySip: "",
     expectedReturn: "12",
     taxTreatment: "equity_ltcg",
     schemeCode: "",
     units: "",
     ticker: "",
+    currency: "INR",
+    platform: "",
+    country: "IN",
+    accountType: "resident",
+    terPercent: "",
   });
 
   const resetForm = () => {
@@ -153,11 +187,28 @@ export default function AssetPage() {
     setSchemeSearchTerm("");
     setTickerSearch("");
     setTickerSearchTerm("");
-    setForm({ assetClass: "equity", instrument: "", currentValue: "", monthlySip: "", expectedReturn: "12", taxTreatment: "equity_ltcg", schemeCode: "", units: "", ticker: "" });
+    setForm({
+      assetClass: "equity",
+      instrument: "",
+      currentValue: "",
+      investedAmount: "",
+      monthlySip: "",
+      expectedReturn: "12",
+      taxTreatment: "equity_ltcg",
+      schemeCode: "",
+      units: "",
+      ticker: "",
+      currency: "INR",
+      platform: "",
+      country: "IN",
+      accountType: "resident",
+      terPercent: "",
+    });
   };
 
   const invalidateHoldingsViews = () => {
     utils.asset.listHoldings.invalidate();
+    utils.asset.portfolioAnalytics.invalidate();
     utils.asset.projectByAssetClass.invalidate();
     utils.asset.getEfficientFrontier.invalidate();
     utils.allocation.compareToHoldings.invalidate();
@@ -456,14 +507,62 @@ export default function AssetPage() {
 
                 <div className="space-y-2">
                   <Label>Instrument Name</Label>
-                  <Input placeholder="e.g., Nifty 50 Index Fund" value={form.instrument} onChange={(e) => setForm({ ...form, instrument: e.target.value })} />
+                  <Input placeholder="e.g., Nifty 50 Index Fund or SPDR MSCI World (SWRD)" value={form.instrument} onChange={(e) => setForm({ ...form, instrument: e.target.value })} />
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Currency</Label>
+                    <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                          <SelectItem key={c.code} value={c.code}>{c.code}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Country</Label>
+                    <Select value={form.country} onValueChange={(v) => setForm({ ...form, country: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {COUNTRIES.map((c) => (
+                          <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Account Wrapper</Label>
+                    <Select
+                      value={form.accountType}
+                      onValueChange={(v) => setForm({ ...form, accountType: v as typeof form.accountType })}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {ACCOUNT_TYPES.map((a) => (
+                          <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-2">
-                    <Label>Current Value (₹)</Label>
+                  <div className="space-y-1.5">
+                    <Label>Current Value ({form.currency})</Label>
                     <Input type="number" placeholder="1,00,000" value={form.currentValue} onChange={(e) => setForm({ ...form, currentValue: e.target.value })} />
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
+                    <Label>Invested / Cost Basis ({form.currency})</Label>
+                    <Input type="number" placeholder="Optional" value={form.investedAmount} onChange={(e) => setForm({ ...form, investedAmount: e.target.value })} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label>Platform / Broker</Label>
+                    <Input placeholder="e.g., IBKR, MFCentral, Endowus" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} />
+                  </div>
+                  <div className="space-y-1.5">
                     <Label>Monthly SIP (₹)</Label>
                     <Input type="number" placeholder="10,000" value={form.monthlySip} onChange={(e) => setForm({ ...form, monthlySip: e.target.value })} />
                   </div>
@@ -488,13 +587,17 @@ export default function AssetPage() {
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-2">
                   <div className="space-y-2">
-                    <Label>Expected Return (%)</Label>
+                    <Label className="text-xs">Expected Return (%)</Label>
                     <Input type="number" placeholder="12" value={form.expectedReturn} onChange={(e) => setForm({ ...form, expectedReturn: e.target.value })} />
                   </div>
                   <div className="space-y-2">
-                    <Label>Tax Treatment</Label>
+                    <Label className="text-xs">TER / Fee (% p.a.)</Label>
+                    <Input type="number" step="0.01" placeholder="0.15" value={form.terPercent} onChange={(e) => setForm({ ...form, terPercent: e.target.value })} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-xs">Tax Treatment</Label>
                     <Select
                       value={form.taxTreatment}
                       onValueChange={(v) => setForm({ ...form, taxTreatment: v as typeof form.taxTreatment })}
@@ -511,28 +614,43 @@ export default function AssetPage() {
                 </div>
                 <Button
                   onClick={() => {
+                    const nativeVal = Number(form.currentValue);
+                    const nativeInv = form.investedAmount !== "" ? Number(form.investedAmount) : null;
+                    const terVal = form.terPercent !== "" ? Number(form.terPercent) : null;
                     if (editingId !== null) {
                       updateHolding.mutate({
                         id: editingId,
                         instrument: form.instrument,
-                        currentValue: Number(form.currentValue),
+                        currency: form.currency,
+                        nativeCurrentValue: nativeVal,
+                        nativeInvestedAmount: nativeInv,
                         monthlySip: Number(form.monthlySip) || 0,
                         expectedReturn: Number(form.expectedReturn),
                         schemeCode: form.schemeCode || null,
                         units: form.units ? Number(form.units) : null,
                         ticker: form.ticker || null,
+                        platform: form.platform || null,
+                        country: form.country,
+                        accountType: form.accountType,
+                        terPercent: terVal,
                       });
                     } else {
                       createHolding.mutate({
                         assetClass: form.assetClass,
                         instrument: form.instrument,
-                        currentValue: Number(form.currentValue),
+                        currency: form.currency,
+                        nativeCurrentValue: nativeVal,
+                        nativeInvestedAmount: nativeInv,
                         monthlySip: Number(form.monthlySip) || 0,
                         expectedReturn: Number(form.expectedReturn),
                         taxTreatment: form.taxTreatment,
                         schemeCode: form.schemeCode || undefined,
                         units: form.units ? Number(form.units) : undefined,
                         ticker: form.ticker || undefined,
+                        platform: form.platform || null,
+                        country: form.country,
+                        accountType: form.accountType,
+                        terPercent: terVal,
                       });
                     }
                   }}
@@ -562,26 +680,61 @@ export default function AssetPage() {
         )}
 
         {/* Summary Stats */}
-        <div className="grid sm:grid-cols-3 gap-4">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Card><CardContent className="p-4">
-            <p className="text-xs text-muted-foreground">Total Holdings</p>
-            <p className="text-2xl font-bold text-[#0f1a2e]">{formatCurrency(totalValue)}</p>
+            <p className="text-xs text-muted-foreground">Total Holdings ({displayCurrency})</p>
+            <p className="text-2xl font-bold text-[#0f1a2e]">{format(totalValue)}</p>
             <p className="text-xs text-muted-foreground">{holdings?.length ?? 0} instruments</p>
           </CardContent></Card>
           <Card><CardContent className="p-4">
-            <p className="text-xs text-muted-foreground">Monthly SIP</p>
-            <p className="text-2xl font-bold text-[#0f1a2e]">{formatCurrency(totalSip)}</p>
+            <p className="text-xs text-muted-foreground">Unrealized P&amp;L</p>
+            {analytics && analytics.summary.totalInvestedInr > 0 ? (
+              <>
+                <p className={`text-2xl font-bold ${analytics.summary.unrealizedGainInr >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                  {analytics.summary.unrealizedGainInr >= 0 ? "+" : ""}
+                  {format(analytics.summary.unrealizedGainInr)}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {analytics.summary.unrealizedGainPct >= 0 ? "+" : ""}
+                  {analytics.summary.unrealizedGainPct}% · {analytics.summary.costBasisCoveragePct}% tracked
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-2xl font-bold text-muted-foreground">—</p>
+                <p className="text-xs text-muted-foreground">Add cost basis on holdings to track P&amp;L</p>
+              </>
+            )}
           </CardContent></Card>
           <Card><CardContent className="p-4">
-            <p className="text-xs text-muted-foreground">Optimal Portfolio Return</p>
-            <p className="text-2xl font-bold text-[#d4a843]">{projections?.optimalPortfolio.expectedReturn ?? 0}%</p>
-            <p className="text-xs text-muted-foreground">Risk: {projections?.optimalPortfolio.volatility ?? 0}%</p>
+            <p className="text-xs text-muted-foreground">Monthly SIP</p>
+            <p className="text-2xl font-bold text-[#0f1a2e]">{format(totalSip)}</p>
+            <p className="text-xs text-muted-foreground">Optimal return: {projections?.optimalPortfolio.expectedReturn ?? 0}%</p>
+          </CardContent></Card>
+          <Card><CardContent className="p-4">
+            <p className="text-xs text-muted-foreground">Weighted TER &amp; 10Y Fee Drag</p>
+            {analytics?.fees.weightedTerPct != null ? (
+              <>
+                <p className={`text-2xl font-bold ${analytics.fees.weightedTerPct >= 1 ? "text-amber-600" : "text-[#0f1a2e]"}`}>
+                  {analytics.fees.weightedTerPct}% p.a.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  ~{formatDispCompact(analytics.fees.tenYearFeeDragInr)} 10y drag vs {analytics.fees.benchmarkTerPct}%
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-2xl font-bold text-muted-foreground">—</p>
+                <p className="text-xs text-muted-foreground">Add TER % on holdings to measure fees</p>
+              </>
+            )}
           </CardContent></Card>
         </div>
 
         <Tabs defaultValue="holdings">
-          <TabsList>
+          <TabsList className="flex-wrap h-auto">
             <TabsTrigger value="holdings">Holdings</TabsTrigger>
+            <TabsTrigger value="exposure">Exposure &amp; Fees</TabsTrigger>
             <TabsTrigger value="projections">Projections</TabsTrigger>
             <TabsTrigger value="frontier">Efficient Frontier</TabsTrigger>
             <TabsTrigger value="optimal">Optimal Allocation</TabsTrigger>
@@ -672,16 +825,25 @@ export default function AssetPage() {
                               setSchemeSearchTerm("");
                               setTickerSearch(h.ticker ?? "");
                               setTickerSearchTerm("");
+                              const hCurrency = (h.currency ?? "INR").toUpperCase();
+                              const nativeVal = h.nativeCurrentValue ?? h.currentValue;
+                              const nativeInv = h.nativeInvestedAmount ?? h.investedAmount;
                               setForm({
                                 assetClass: h.assetClass as typeof form.assetClass,
                                 instrument: h.instrument,
-                                currentValue: String(Number(h.currentValue)),
+                                currentValue: String(Number(nativeVal)),
+                                investedAmount: nativeInv != null ? String(Number(nativeInv)) : "",
                                 monthlySip: String(Number(h.monthlySip ?? 0)),
                                 expectedReturn: String(Number(h.expectedReturn ?? 12)),
                                 taxTreatment: (h.taxTreatment ?? "equity_ltcg") as typeof form.taxTreatment,
                                 schemeCode: h.schemeCode ?? "",
                                 units: h.units ? String(Number(h.units)) : "",
                                 ticker: h.ticker ?? "",
+                                currency: hCurrency,
+                                platform: h.platform ?? "",
+                                country: (h.country ?? "IN").toUpperCase(),
+                                accountType: (h.accountType ?? "resident") as typeof form.accountType,
+                                terPercent: h.terPercent != null ? String(Number(h.terPercent)) : "",
                               });
                               setDialogOpen(true);
                             }}
@@ -700,10 +862,39 @@ export default function AssetPage() {
                         </div>
                       </div>
                       <p className="font-semibold text-sm mb-1">{h.instrument}</p>
-                      <p className="text-lg font-bold text-[#0f1a2e]">{formatCurrency(h.currentValue)}</p>
-                      <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-muted-foreground">
-                        {Number(h.monthlySip) > 0 && <span>SIP: {formatCurrency(h.monthlySip)}/mo</span>}
+                      <div className="flex items-baseline gap-2 flex-wrap">
+                        <p className="text-lg font-bold text-[#0f1a2e]">{format(h.currentValue)}</p>
+                        {(h.currency ?? "INR").toUpperCase() !== displayCurrency && (
+                          <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium">
+                            {formatNative(h.nativeCurrentValue ?? h.currentValue, h.currency ?? "INR")}
+                          </span>
+                        )}
+                      </div>
+                      {h.investedAmount != null && Number(h.investedAmount) > 0 && (() => {
+                        const inv = Number(h.investedAmount);
+                        const cur = Number(h.currentValue);
+                        const gain = cur - inv;
+                        const gainPct = Math.round((gain / inv) * 1000) / 10;
+                        return (
+                          <p className={`text-xs font-medium mt-1 ${gain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                            P&amp;L: {gain >= 0 ? "+" : ""}{format(gain)} ({gainPct >= 0 ? "+" : ""}{gainPct}%)
+                          </p>
+                        );
+                      })()}
+                      <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-muted-foreground">
+                        {Number(h.monthlySip) > 0 && <span>SIP: {format(h.monthlySip)}/mo</span>}
                         <span className="text-emerald-600">{h.expectedReturn}% return</span>
+                        {h.platform && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">{h.platform}</span>
+                        )}
+                        {h.accountType && h.accountType !== "resident" && (
+                          <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 uppercase">{h.accountType}</span>
+                        )}
+                        {h.terPercent != null && (
+                          <span className={`px-1.5 py-0.5 rounded ${Number(h.terPercent) >= 1 ? "bg-amber-50 text-amber-700 font-medium" : "bg-muted text-muted-foreground"}`}>
+                            TER {Number(h.terPercent).toFixed(2)}%
+                          </span>
+                        )}
                       </div>
                       {h.schemeCode && (
                         <div className="mt-2 pt-2 border-t border-border/40 flex items-center justify-between text-xs">
@@ -736,6 +927,171 @@ export default function AssetPage() {
             )}
           </TabsContent>
 
+          <TabsContent value="exposure" className="mt-4 space-y-4">
+            {!analytics || analytics.summary.totalValueInr === 0 ? (
+              <Card className="border-dashed">
+                <CardContent className="p-8 text-center space-y-2">
+                  <p className="font-medium text-[#0f1a2e]">No holdings yet to analyze</p>
+                  <p className="text-sm text-muted-foreground">
+                    Add holdings with currency, platform, country, cost basis, and TER to see global exposure and fee drag.
+                  </p>
+                </CardContent>
+              </Card>
+            ) : (
+              <>
+                <div className="grid md:grid-cols-2 gap-4">
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base flex items-center gap-2">
+                        <Globe className="w-4 h-4 text-[#d4a843]" />
+                        Currency Exposure ({analytics.foreignCurrencyPct}% foreign)
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      {analytics.byCurrency.map((item) => (
+                        <div key={item.currency} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-[#0f1a2e]">
+                              {item.currency} ({item.count})
+                            </span>
+                            <span className="text-muted-foreground">
+                              {formatDispCompact(item.valueInr)} · {item.pct}%
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-muted overflow-hidden">
+                            <div className="h-full rounded-full bg-[#1a2744]" style={{ width: `${Math.min(100, item.pct)}%` }} />
+                          </div>
+                        </div>
+                      ))}
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base flex items-center gap-2">
+                        <Building2 className="w-4 h-4 text-[#d4a843]" />
+                        Jurisdiction &amp; Repatriability
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="p-2.5 rounded-lg bg-emerald-50">
+                          <p className="text-[11px] text-emerald-700">Repatriable (NRE/Offshore)</p>
+                          <p className="text-sm font-bold text-emerald-800">{analytics.repatriability.repatriablePct}%</p>
+                          <p className="text-[11px] text-emerald-700">{formatDispCompact(analytics.repatriability.repatriableInr)}</p>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-blue-50">
+                          <p className="text-[11px] text-blue-700">India Domestic</p>
+                          <p className="text-sm font-bold text-blue-800">{analytics.repatriability.indiaDomesticPct}%</p>
+                          <p className="text-[11px] text-blue-700">{formatDispCompact(analytics.repatriability.indiaDomesticInr)}</p>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-amber-50">
+                          <p className="text-[11px] text-amber-700">Locked Pension</p>
+                          <p className="text-sm font-bold text-amber-800">{analytics.repatriability.lockedPensionPct}%</p>
+                          <p className="text-[11px] text-amber-700">{formatDispCompact(analytics.repatriability.lockedPensionInr)}</p>
+                        </div>
+                      </div>
+                      <div className="space-y-2 pt-1 border-t">
+                        {analytics.byCountry.map((c) => (
+                          <div key={c.country} className="flex items-center justify-between text-xs">
+                            <span className="font-medium">{c.label} ({c.count})</span>
+                            <span className="text-muted-foreground">{formatDispCompact(c.valueInr)} · {c.pct}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4">
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base">Platforms &amp; Wrappers</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2">
+                      {analytics.byPlatform.map((p) => (
+                        <div key={p.platform} className="flex items-center justify-between text-sm py-1.5 border-b last:border-0">
+                          <div>
+                            <p className="font-medium text-[#0f1a2e]">{p.platform}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {p.count} holding{p.count === 1 ? "" : "s"}
+                              {p.weightedTerPct != null ? ` · Avg TER ${p.weightedTerPct}%` : ""}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="font-semibold">{format(p.valueInr)}</p>
+                            <p className="text-xs text-muted-foreground">{p.pct}%</p>
+                          </div>
+                        </div>
+                      ))}
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base flex items-center gap-2">
+                        <ShieldAlert className="w-4 h-4 text-amber-600" />
+                        Fee Drag &amp; High-TER Alerts
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      {analytics.fees.weightedTerPct != null ? (
+                        <>
+                          <div className="grid grid-cols-3 gap-2 p-3 rounded-lg bg-muted/50 text-center">
+                            <div>
+                              <p className="text-[11px] text-muted-foreground">Weighted TER</p>
+                              <p className="text-base font-bold">{analytics.fees.weightedTerPct}%</p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] text-muted-foreground">Annual Fee</p>
+                              <p className="text-base font-bold">{format(analytics.fees.annualFeeInr)}</p>
+                            </div>
+                            <div>
+                              <p className="text-[11px] text-muted-foreground">10Y Drag vs 0.15%</p>
+                              <p className="text-base font-bold text-amber-600">{formatDispCompact(analytics.fees.tenYearFeeDragInr)}</p>
+                            </div>
+                          </div>
+                          {analytics.fees.highFeeHoldings.length > 0 ? (
+                            <div className="space-y-2">
+                              <p className="text-xs font-medium text-amber-700">
+                                Holdings with TER &ge; 1.0% (consider low-cost Direct / UCITS index ETFs):
+                              </p>
+                              {analytics.fees.highFeeHoldings.map((hf) => (
+                                <div key={hf.id} className="flex items-center justify-between text-xs p-2 rounded bg-amber-50/70 border border-amber-200">
+                                  <div className="min-w-0 pr-2">
+                                    <p className="font-medium text-[#0f1a2e] truncate">{hf.instrument}</p>
+                                    {hf.platform && <p className="text-muted-foreground">{hf.platform}</p>}
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <p className="font-semibold text-amber-700">{hf.terPercent}% TER</p>
+                                    <p className="text-muted-foreground">{format(hf.annualFeeInr)}/yr</p>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-emerald-700 bg-emerald-50 p-2.5 rounded-lg">
+                              No high-fee holdings (&ge; 1.0% TER) detected.
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          Add TER (%) to your holdings via Edit to measure annual fee drag and identify expensive retail funds.
+                        </p>
+                      )}
+                      {ACCOUNT_TYPE_LABELS[analytics.byAccountType[0]?.accountType ?? "resident"] && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Top wrapper: {analytics.byAccountType[0]?.label} ({analytics.byAccountType[0]?.pct}%)
+                        </p>
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
+              </>
+            )}
+          </TabsContent>
+
           <TabsContent value="projections" className="mt-4">
             {chartData.length > 0 ? (
               <Card>
@@ -751,8 +1107,8 @@ export default function AssetPage() {
                       <AreaChart data={chartData.slice(0, 20)}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                         <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
-                        <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatCompact(v)} />
-                        <ReTooltip content={<CustomTooltip />} />
+                        <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => formatDispCompact(v)} />
+                        <ReTooltip content={<CustomTooltip formatVal={format} />} />
                         <Legend />
                         {projections?.assetClasses.map((ac) => (
                           <Area key={ac.class} type="monotone" dataKey={ac.class} name={ac.name}

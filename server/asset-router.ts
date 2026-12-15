@@ -8,6 +8,7 @@ import { safeDecimal } from "./lib/validation";
 import { fetchAMFIData } from "./mf-router";
 import { convertToINR, fetchQuote, searchSymbols } from "./lib/stock-prices";
 import { getINRRates } from "./currency-router";
+import { computePortfolioAnalytics } from "./lib/portfolio-analytics";
 
 // Asset class parameters for CAPM/Mean-Variance Optimization
 // Returns are post-tax, inflation-adjusted real returns
@@ -283,6 +284,9 @@ export async function refreshAllNavValues(db: Db, userId: number) {
       const newValue = nav * units;
       await tx.update(assetHoldings).set({
         currentValue: String(newValue.toFixed(2)),
+        ...((!h.currency || h.currency.toUpperCase() === "INR")
+          ? { nativeCurrentValue: String(newValue.toFixed(2)) }
+          : {}),
         navDate: scheme.date,
       }).where(eq(assetHoldings.id, h.id));
       updated++;
@@ -324,9 +328,16 @@ export async function refreshLivePrices(db: Db, userId: number) {
       errors.push(`${h.instrument}: cannot convert ${quote.currency}`);
       continue;
     }
+    const nativeValue = quote.price * Number(h.units);
     const newValue = priceInr * Number(h.units);
+    const holdingCcy = (h.currency ?? "INR").toUpperCase();
     await db.update(assetHoldings).set({
       currentValue: String(newValue.toFixed(2)),
+      ...(quote.currency.toUpperCase() === holdingCcy
+        ? { nativeCurrentValue: String(nativeValue.toFixed(2)) }
+        : holdingCcy === "INR"
+          ? { nativeCurrentValue: String(newValue.toFixed(2)) }
+          : {}),
       lastPrice: String(quote.price),
       priceCurrency: quote.currency,
       priceDate: quote.asOf.slice(0, 10),
@@ -351,7 +362,7 @@ export const assetRouter = createRouter({
       z.object({
         assetClass: z.enum(["equity", "debt", "gold", "real_estate", "liquid", "international"]),
         instrument: z.string().min(1).max(255),
-        currentValue: safeDecimal({ min: 0 }),
+        currentValue: safeDecimal({ min: 0 }).optional(),
         monthlySip: safeDecimal({ min: 0 }).default(0),
         expectedReturn: safeDecimal({ min: 0, max: 100 }),
         riskScore: safeDecimal({ min: 1, max: 10 }).default(5),
@@ -362,15 +373,64 @@ export const assetRouter = createRouter({
         schemeCode: z.string().max(20).optional(),
         units: safeDecimal({ min: 0 }).optional(),
         ticker: z.string().max(40).optional(),
+        currency: z.string().length(3).default("INR"),
+        nativeCurrentValue: safeDecimal({ min: 0 }).nullable().optional(),
+        investedAmount: safeDecimal({ min: 0 }).nullable().optional(),
+        nativeInvestedAmount: safeDecimal({ min: 0 }).nullable().optional(),
+        platform: z.string().max(80).nullable().optional(),
+        country: z.string().min(2).max(8).default("IN"),
+        accountType: z.enum(["resident", "nre", "nro", "offshore", "pension"]).default("resident"),
+        terPercent: safeDecimal({ min: 0, max: 10 }).nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       const db = getDb();
+      const currency = input.currency.trim().toUpperCase();
+      const country = input.country.trim().toUpperCase();
+
+      let fxToInr = 1;
+      if (currency !== "INR" && (input.nativeCurrentValue != null || input.nativeInvestedAmount != null)) {
+        const rates = await getINRRates();
+        const rate = rates[currency];
+        if (!rate || rate <= 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Unsupported currency: ${currency}`,
+          });
+        }
+        fxToInr = rate;
+      }
+
+      const nativeCurrent =
+        input.nativeCurrentValue != null
+          ? input.nativeCurrentValue
+          : currency === "INR"
+            ? (input.currentValue ?? 0)
+            : null;
+      const canonicalCurrent =
+        input.nativeCurrentValue != null && currency !== "INR"
+          ? Math.round(input.nativeCurrentValue * fxToInr * 100) / 100
+          : (input.currentValue ?? input.nativeCurrentValue ?? 0);
+
+      const nativeInvested =
+        input.nativeInvestedAmount != null
+          ? input.nativeInvestedAmount
+          : currency === "INR" && input.investedAmount != null
+            ? input.investedAmount
+            : null;
+      const canonicalInvested =
+        input.nativeInvestedAmount != null && currency !== "INR"
+          ? Math.round(input.nativeInvestedAmount * fxToInr * 100) / 100
+          : (input.investedAmount ?? input.nativeInvestedAmount ?? null);
+
       await db.insert(assetHoldings).values({
         userId: ctx.user.id,
         assetClass: input.assetClass,
         instrument: input.instrument,
-        currentValue: String(input.currentValue),
+        currentValue: String(canonicalCurrent),
+        nativeCurrentValue: nativeCurrent != null ? String(nativeCurrent) : null,
+        investedAmount: canonicalInvested != null ? String(canonicalInvested) : null,
+        nativeInvestedAmount: nativeInvested != null ? String(nativeInvested) : null,
         monthlySip: String(input.monthlySip),
         expectedReturn: String(input.expectedReturn),
         riskScore: String(input.riskScore),
@@ -378,6 +438,11 @@ export const assetRouter = createRouter({
         schemeCode: input.schemeCode ?? null,
         units: input.units != null ? String(input.units) : null,
         ticker: input.ticker ?? null,
+        currency,
+        platform: input.platform?.trim() || null,
+        country,
+        accountType: input.accountType,
+        terPercent: input.terPercent != null ? String(input.terPercent) : null,
       });
       return { success: true };
     }),
@@ -393,6 +458,14 @@ export const assetRouter = createRouter({
         schemeCode: z.string().max(20).nullable().optional(),
         units: safeDecimal({ min: 0 }).nullable().optional(),
         ticker: z.string().max(40).nullable().optional(),
+        currency: z.string().length(3).optional(),
+        nativeCurrentValue: safeDecimal({ min: 0 }).nullable().optional(),
+        investedAmount: safeDecimal({ min: 0 }).nullable().optional(),
+        nativeInvestedAmount: safeDecimal({ min: 0 }).nullable().optional(),
+        platform: z.string().max(80).nullable().optional(),
+        country: z.string().min(2).max(8).optional(),
+        accountType: z.enum(["resident", "nre", "nro", "offshore", "pension"]).optional(),
+        terPercent: safeDecimal({ min: 0, max: 10 }).nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -403,14 +476,85 @@ export const assetRouter = createRouter({
       if (!holding || holding.userId !== ctx.user.id) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Holding not found" });
       }
+      const nextCurrency = (input.currency ?? holding.currency ?? "INR").trim().toUpperCase();
+      let fxToInr = 1;
+      if (
+        nextCurrency !== "INR" &&
+        (input.nativeCurrentValue !== undefined ||
+          input.nativeInvestedAmount !== undefined ||
+          input.currency !== undefined)
+      ) {
+        const rates = await getINRRates();
+        const rate = rates[nextCurrency];
+        if (!rate || rate <= 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Unsupported currency: ${nextCurrency}`,
+          });
+        }
+        fxToInr = rate;
+      }
+
       const updates: Partial<typeof assetHoldings.$inferInsert> = {};
       if (input.instrument !== undefined) updates.instrument = input.instrument;
-      if (input.currentValue !== undefined) updates.currentValue = String(input.currentValue);
+      if (input.currency !== undefined) updates.currency = nextCurrency;
+      if (input.nativeCurrentValue !== undefined) {
+        updates.nativeCurrentValue =
+          input.nativeCurrentValue != null ? String(input.nativeCurrentValue) : null;
+        if (input.nativeCurrentValue != null) {
+          const inrVal =
+            nextCurrency === "INR"
+              ? input.nativeCurrentValue
+              : Math.round(input.nativeCurrentValue * fxToInr * 100) / 100;
+          updates.currentValue = String(inrVal);
+        }
+      } else if (input.currentValue !== undefined) {
+        updates.currentValue = String(input.currentValue);
+        if (nextCurrency === "INR") {
+          updates.nativeCurrentValue = String(input.currentValue);
+        }
+      } else if (input.currency !== undefined && holding.nativeCurrentValue != null) {
+        const nativeVal = Number(holding.nativeCurrentValue);
+        if (Number.isFinite(nativeVal)) {
+          const inrVal =
+            nextCurrency === "INR" ? nativeVal : Math.round(nativeVal * fxToInr * 100) / 100;
+          updates.currentValue = String(inrVal);
+        }
+      }
+
+      if (input.nativeInvestedAmount !== undefined) {
+        updates.nativeInvestedAmount =
+          input.nativeInvestedAmount != null ? String(input.nativeInvestedAmount) : null;
+        if (input.nativeInvestedAmount != null) {
+          const inrInv =
+            nextCurrency === "INR"
+              ? input.nativeInvestedAmount
+              : Math.round(input.nativeInvestedAmount * fxToInr * 100) / 100;
+          updates.investedAmount = String(inrInv);
+        } else {
+          updates.investedAmount = null;
+        }
+      } else if (input.investedAmount !== undefined) {
+        updates.investedAmount =
+          input.investedAmount != null ? String(input.investedAmount) : null;
+        if (nextCurrency === "INR") {
+          updates.nativeInvestedAmount =
+            input.investedAmount != null ? String(input.investedAmount) : null;
+        }
+      }
+
       if (input.monthlySip !== undefined) updates.monthlySip = String(input.monthlySip);
       if (input.expectedReturn !== undefined) updates.expectedReturn = String(input.expectedReturn);
       if (input.schemeCode !== undefined) updates.schemeCode = input.schemeCode;
       if (input.units !== undefined) updates.units = input.units != null ? String(input.units) : null;
       if (input.ticker !== undefined) updates.ticker = input.ticker;
+      if (input.platform !== undefined) updates.platform = input.platform?.trim() || null;
+      if (input.country !== undefined) updates.country = input.country.trim().toUpperCase();
+      if (input.accountType !== undefined) updates.accountType = input.accountType;
+      if (input.terPercent !== undefined) {
+        updates.terPercent = input.terPercent != null ? String(input.terPercent) : null;
+      }
+
       if (Object.keys(updates).length === 0) {
         return { success: true };
       }
@@ -457,6 +601,9 @@ export const assetRouter = createRouter({
       const newValue = nav * units;
       await db.update(assetHoldings).set({
         currentValue: String(newValue.toFixed(2)),
+        ...((!holding.currency || holding.currency.toUpperCase() === "INR")
+          ? { nativeCurrentValue: String(newValue.toFixed(2)) }
+          : {}),
         navDate: scheme.date,
       }).where(eq(assetHoldings.id, input.id));
       return { success: true, nav, navDate: scheme.date, newValue: Math.round(newValue) };
@@ -514,9 +661,16 @@ export const assetRouter = createRouter({
           message: `Cannot convert ${quote.currency} to INR`,
         });
       }
+      const nativeValue = quote.price * Number(holding.units);
       const newValue = priceInr * Number(holding.units);
+      const holdingCcy = (holding.currency ?? "INR").toUpperCase();
       await db.update(assetHoldings).set({
         currentValue: String(newValue.toFixed(2)),
+        ...(quote.currency.toUpperCase() === holdingCcy
+          ? { nativeCurrentValue: String(nativeValue.toFixed(2)) }
+          : holdingCcy === "INR"
+            ? { nativeCurrentValue: String(newValue.toFixed(2)) }
+            : {}),
         lastPrice: String(quote.price),
         priceCurrency: quote.currency,
         priceDate: quote.asOf.slice(0, 10),
@@ -810,5 +964,14 @@ export const assetRouter = createRouter({
       concentrationAlerts,
       allAllocations: driftAlerts,
     };
+  }),
+
+  /** Cost basis P&L, currency/country/platform exposure, repatriability & fee drag analytics. */
+  portfolioAnalytics: authedQuery.query(async ({ ctx }) => {
+    const db = getDb();
+    const holdings = await db.query.assetHoldings.findMany({
+      where: eq(assetHoldings.userId, ctx.user.id),
+    });
+    return computePortfolioAnalytics(holdings);
   }),
 });

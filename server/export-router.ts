@@ -105,8 +105,17 @@ export const exportRouter = createRouter({
       sections.push("--- USER PROFILE ---");
       sections.push(
         toCsv(
-          ["Age", "Profession", "Family Status", "Dependents", "City"],
-          [[profile.age, profile.profession, profile.familyStatus, profile.dependents, profile.city]],
+          ["Age", "Profession", "Family Status", "Dependents", "City", "Residency Status", "Residence Country", "Display Currency"],
+          [[
+            profile.age,
+            profile.profession,
+            profile.familyStatus,
+            profile.dependents,
+            profile.city,
+            profile.residencyStatus,
+            profile.residenceCountry,
+            profile.displayCurrency,
+          ]],
         ),
       );
     }
@@ -175,11 +184,35 @@ export const exportRouter = createRouter({
       sections.push("\n--- ASSET HOLDINGS ---");
       sections.push(
         toCsv(
-          ["Asset Class", "Instrument", "Current Value", "Monthly SIP", "Expected Return (%)", "Risk Score", "Tax Treatment"],
+          [
+            "Asset Class",
+            "Instrument",
+            "Current Value (INR)",
+            "Currency",
+            "Native Value",
+            "Invested Amount (INR)",
+            "Native Invested",
+            "Platform",
+            "Country",
+            "Account Type",
+            "TER (%)",
+            "Monthly SIP",
+            "Expected Return (%)",
+            "Risk Score",
+            "Tax Treatment",
+          ],
           holdings.map((h) => [
             h.assetClass,
             h.instrument,
             h.currentValue,
+            h.currency,
+            h.nativeCurrentValue,
+            h.investedAmount,
+            h.nativeInvestedAmount,
+            h.platform,
+            h.country,
+            h.accountType,
+            h.terPercent,
             h.monthlySip,
             h.expectedReturn,
             h.riskScore,
