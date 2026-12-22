@@ -80,6 +80,12 @@ writeFileSync(
   JSON.stringify(
     {
       version: 3,
+      crons: [
+        {
+          path: "/api/keepalive",
+          schedule: "0 6 * * *",
+        },
+      ],
       routes: [
         {
           src: "/(.*)",

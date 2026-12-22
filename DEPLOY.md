@@ -48,3 +48,11 @@ Values are set in the Vercel dashboard only — never commit them.
 2. `JWT_SECRET` — session signing  
 3. `GEMINI_API_KEY` — unless using Vercel AI Gateway OIDC only  
 4. For Google sign-in: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and preferably `SUPABASE_URL` / `SUPABASE_ANON_KEY` (see `docs/oauth-plan.md`)
+5. Optional: `CRON_SECRET` — secures `GET /api/keepalive` (sent automatically by Vercel Cron as `Authorization: Bearer <CRON_SECRET>`)
+
+## Preventing Supabase Free-tier auto-pause
+
+- `GET /api/keepalive` runs a lightweight real-table DB read and an optional Supabase Auth `/auth/v1/health` ping (`Cache-Control: no-store`, optional `CRON_SECRET`, IP rate-limited when `CRON_SECRET` is unset).
+- **Daily Vercel Cron** (`0 6 * * *`) is emitted into `.vercel/output/config.json` by `scripts/vercel-build.mjs` so it keeps running even if the GitHub repo has no commits for 60 days.
+- **GitHub Actions backup** (`.github/workflows/keepalive.yml`) pings `/api/keepalive` every 3 days (`0 6 */3 * *`) and supports manual `workflow_dispatch`, sending failure alerts if Supabase ever goes down. It honors optional repo variable `APP_URL` and repo secret `CRON_SECRET`.
+- **Note:** Supabase Free tier does not provide a formal SLA guarantee against pausing. For production reliability, upgrade to Supabase Pro or use a non-pausing Postgres provider.

@@ -98,7 +98,22 @@ export const RateLimits = {
   chat: { maxRequests: 30, windowMs: 5 * 60 * 1000 },
   /** Write endpoints (mutations): 60 per minute */
   mutation: { maxRequests: 60, windowMs: 60 * 1000 },
+  /** Keepalive endpoint (when CRON_SECRET is unset): 10 requests per 15 minutes */
+  keepalive: { maxRequests: 10, windowMs: 15 * 60 * 1000 },
 } as const;
+
+/**
+ * Check an IP-based rate limit for non-tRPC routes (e.g. Hono HTTP handlers).
+ * @returns true if the request should be allowed, false if rate limited.
+ */
+export function checkIpRateLimit(
+  headers: Headers,
+  prefix: string,
+  config: { maxRequests: number; windowMs: number },
+): boolean {
+  const ip = getClientIp(headers);
+  return checkRateLimit(`${prefix}:ip:${ip}`, config.maxRequests, config.windowMs);
+}
 
 /**
  * Enforce a rate limit. Throws a TRPC TOO_MANY_REQUESTS error if exceeded.

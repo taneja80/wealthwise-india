@@ -1,0 +1,44 @@
+name: Supabase Keepalive
+
+on:
+  schedule:
+    # Every 3 days at 06:00 UTC (well inside Supabase Free tier's 7-day inactivity window).
+    - cron: "0 6 */3 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: true
+
+jobs:
+  keepalive:
+    name: Ping /api/keepalive
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /api/keepalive
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          BASE_URL="${APP_URL:-https://wealthwise-india.vercel.app}"
+          BASE_URL="${BASE_URL%/}"
+
+          ARGS=(
+            --fail-with-body
+            --silent
+            --show-error
+            --max-time 25
+            --retry 2
+            --retry-delay 5
+            -H "Accept: application/json"
+          )
+          if [ -n "${CRON_SECRET}" ]; then
+            ARGS+=(-H "Authorization: Bearer ${CRON_SECRET}")
+          fi
+
+          curl "${ARGS[@]}" "${BASE_URL}/api/keepalive"
+          echo
