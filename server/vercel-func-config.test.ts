@@ -21,4 +21,15 @@ describe("vercelFuncConfig", () => {
     expect(config.handler).toBe("index.js");
     expect(config.runtime).toBe("nodejs22.x");
   });
+
+  it("emits a daily Vercel Cron for /api/keepalive in Build Output config.json", () => {
+    const buildScript = readFileSync(
+      resolve(import.meta.dirname, "../scripts/vercel-build.mjs"),
+      "utf8",
+    );
+
+    expect(buildScript).toContain("crons:");
+    expect(buildScript).toContain('path: "/api/keepalive"');
+    expect(buildScript).toContain('schedule: "0 6 * * *"');
+  });
 });

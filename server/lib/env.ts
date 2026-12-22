@@ -54,4 +54,7 @@ export const env = {
   aiGatewayApiKey: optional("AI_GATEWAY_API_KEY"),
   vercelOidcToken: optional("VERCEL_OIDC_TOKEN"),
   aiGatewayModel: optional("AI_GATEWAY_MODEL") || "google/gemini-3.8-flash",
+
+  // Vercel Cron sends Authorization: Bearer <CRON_SECRET> automatically when set.
+  cronSecret: optional("CRON_SECRET"),
 };

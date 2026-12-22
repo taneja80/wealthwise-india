@@ -53,6 +53,7 @@ On Vercel, AI Gateway is preferred when no Gemini key is set (uses `VERCEL_OIDC_
 | `GEMINI_MODEL` | no | default `gemini-3.8-flash` |
 | `AI_GATEWAY_API_KEY` | no | if using Gateway locally / without OIDC |
 | `AI_GATEWAY_MODEL` | no | default `google/gemini-3.8-flash` |
+| `CRON_SECRET` | no | Optional secret to protect `GET /api/keepalive` (Vercel Cron sends it as `Authorization: Bearer <CRON_SECRET>`) |
 
 \*Or rely on AI Gateway OIDC when deployed on Vercel.
 
@@ -116,5 +117,17 @@ The Render blueprint (`render.yaml`) was removed. It previously ran `drizzle-kit
 ## Health check
 
 ```
-GET /api/ping   →   {"ok":true,"ts":...}
+GET /api/ping       →   {"ok":true,"ts":...}
+GET /api/keepalive  →   {"ok":true,"db":"ok","supabaseAuth":"ok|unconfigured","ts":...}
 ```
+
+## Preventing Supabase Free-tier auto-pause
+
+Supabase Free-tier projects pause after 7 days of inactivity. This repo configures a two-layer keepalive against `GET /api/keepalive` (which runs a lightweight real-table DB read and an optional Supabase Auth `/auth/v1/health` ping with `Cache-Control: no-store`):
+
+1. **Daily Vercel Cron** (`0 6 * * *`) — emitted into `.vercel/output/config.json` by `scripts/vercel-build.mjs`. Keeps running on Production even if the GitHub repository has no commits for 60 days.
+2. **GitHub Actions workflow** (`.github/workflows/keepalive.yml`) — runs every 3 days (`0 6 */3 * *`) plus manual **Actions → Run workflow** (`workflow_dispatch`), alerting via GitHub email notifications if `/api/keepalive` returns an error. Uses optional repo variable `APP_URL` (defaults to `https://wealthwise-india.vercel.app`) and optional repo secret `CRON_SECRET`.
+
+Set `CRON_SECRET` identically in Vercel (Production) and GitHub repo secrets to restrict `/api/keepalive` to `Authorization: Bearer <CRON_SECRET>`. When unset, the endpoint falls back to IP rate limiting (10 requests / 15 minutes).
+
+> **Note:** Supabase Free tier does not offer a formal SLA guarantee against pausing. For production reliability, upgrade to Supabase Pro or move Postgres to a provider that does not auto-pause.
