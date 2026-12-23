@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { motion } from "framer-motion";
 import { CalendarClock, Plus, Pencil, Trash2, CreditCard, Repeat, Wallet } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 import { toast } from "sonner";
 
 function parseLocalDate(dateStr: string): Date {
@@ -31,6 +31,7 @@ const TYPE_LABELS: Record<string, { label: string; color: string }> = {
 export default function RecurringPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const { currency, symbol, format, fromINR, toINR } = useDisplayCurrency();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState({
@@ -85,7 +86,7 @@ export default function RecurringPage() {
     const payload = {
       name: form.name,
       type: form.type as "sip" | "emi" | "subscription" | "insurance" | "rent" | "other",
-      amount: Number(form.amount),
+      amount: Math.round(toINR(Number(form.amount)) * 100) / 100,
       frequency: form.frequency as "weekly" | "monthly" | "quarterly" | "yearly",
       dueDay: Number(form.dueDay),
       startDate: form.startDate,
@@ -127,7 +128,7 @@ export default function RecurringPage() {
               <CalendarClock className="w-6 h-6 text-[#d4a843]" />
               Recurring Transactions
             </h1>
-            <p className="text-muted-foreground mt-1">Track SIPs, EMIs, subscriptions & their due dates</p>
+            <p className="text-muted-foreground mt-1">Track SIPs, EMIs, subscriptions &amp; their due dates ({currency})</p>
           </div>
           <Dialog
             open={dialogOpen}
@@ -161,7 +162,7 @@ export default function RecurringPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Amount (₹)</Label>
+                    <Label>Amount ({symbol})</Label>
                     <Input type="number" placeholder="5000" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
                   </div>
                 </div>
@@ -222,7 +223,7 @@ export default function RecurringPage() {
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Monthly Outflow</p>
-                <p className="text-xl font-bold text-[#0f1a2e]">{formatCurrency(monthlyTotal?.monthlyTotal ?? 0)}</p>
+                <p className="text-xl font-bold text-[#0f1a2e]">{format(monthlyTotal?.monthlyTotal ?? 0)}</p>
               </div>
             </div>
           </CardContent>
@@ -293,7 +294,7 @@ export default function RecurringPage() {
                           <div className="mt-0.5 space-y-0.5">
                             {cell.debits.slice(0, 2).map((d, j) => (
                               <div key={j} className={`px-1 py-0.5 rounded text-[9px] truncate ${TYPE_LABELS[d.type]?.color ?? "bg-gray-100"}`}>
-                                ₹{Number(d.amount).toLocaleString("en-IN")}
+                                {format(Number(d.amount))}
                               </div>
                             ))}
                             {cell.debits.length > 2 && (
@@ -331,7 +332,7 @@ export default function RecurringPage() {
                         </Badge>
                       </div>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {formatCurrency(Number(txn.amount))} · {txn.frequency} · Day {txn.dueDay}
+                        {format(Number(txn.amount))} · {txn.frequency} · Day {txn.dueDay}
                         {txn.autoPay && " · Auto-pay"}
                       </p>
                     </div>
@@ -346,7 +347,7 @@ export default function RecurringPage() {
                           setForm({
                             name: txn.name,
                             type: txn.type,
-                            amount: String(Number(txn.amount)),
+                            amount: String(Math.round(fromINR(txn.amount))),
                             frequency: txn.frequency,
                             dueDay: String(txn.dueDay),
                             startDate: txn.startDate,
@@ -403,7 +404,7 @@ export default function RecurringPage() {
                         </p>
                       </div>
                       <div className="text-right flex-shrink-0">
-                        <p className="text-sm font-semibold text-red-600">-{formatCurrency(Number(u.amount))}</p>
+                        <p className="text-sm font-semibold text-red-600">-{format(Number(u.amount))}</p>
                         <Badge variant="outline" className={`text-[10px] ${TYPE_LABELS[u.type]?.color}`}>
                           {TYPE_LABELS[u.type]?.label}
                         </Badge>

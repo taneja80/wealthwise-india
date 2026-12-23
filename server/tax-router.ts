@@ -8,6 +8,7 @@ import {
   compareTaxRegimes,
   type TaxProfileInput,
 } from "./lib/tax-calc";
+import { computeIndiaTaxableAnnualIncomeInr } from "@contracts/financial-profile";
 
 // Re-export pure helpers so existing tests / imports keep working
 export {
@@ -64,14 +65,29 @@ const emptyTaxProfile: TaxProfileInput = {
   parentsSeniorCitizen: false,
 };
 
-async function loadAnnualIncome(userId: number): Promise<number | null> {
+async function loadIncomeContext(userId: number): Promise<{
+  annualIncomeInr: number;
+  totalGlobalAnnualIncomeInr: number;
+  source: "india_inr_items" | "total_profile";
+  residencyStatus: string;
+} | null> {
   const db = getDb();
-  const { financialProfiles } = await import("@db/schema");
-  const fProfile = await db.query.financialProfiles.findFirst({
-    where: eq(financialProfiles.userId, userId),
-  });
+  const { financialProfiles, userProfiles } = await import("@db/schema");
+  const [fProfile, uProfile] = await Promise.all([
+    db.query.financialProfiles.findFirst({
+      where: eq(financialProfiles.userId, userId),
+    }),
+    db.query.userProfiles.findFirst({
+      where: eq(userProfiles.userId, userId),
+    }),
+  ]);
   if (!fProfile) return null;
-  return Number(fProfile.monthlyIncome) * 12;
+  const residencyStatus = (uProfile?.residencyStatus ?? "resident").toLowerCase();
+  const computed = computeIndiaTaxableAnnualIncomeInr(fProfile, residencyStatus);
+  return {
+    ...computed,
+    residencyStatus,
+  };
 }
 
 export const taxRouter = createRouter({
@@ -121,22 +137,65 @@ export const taxRouter = createRouter({
     }),
 
   /** Live draft comparison — does not persist. */
-  preview: authedQuery.input(taxProfileInputSchema).query(async ({ ctx, input }) => {
-    const annualIncome = await loadAnnualIncome(ctx.user.id);
-    if (annualIncome === null) return null;
-    return compareTaxRegimes(annualIncome, input);
-  }),
+  preview: authedQuery
+    .input(
+      taxProfileInputSchema.extend({
+        annualIncomeOverride: safeDecimal({ min: 0 }).nullable().optional(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const loaded = await loadIncomeContext(ctx.user.id);
+      if (!loaded) return null;
+      const hasOverride =
+        input.annualIncomeOverride !== undefined && input.annualIncomeOverride !== null;
+      const effectiveAnnualIncome = hasOverride
+        ? Number(input.annualIncomeOverride)
+        : loaded.annualIncomeInr;
+      return {
+        ...compareTaxRegimes(effectiveAnnualIncome, input),
+        incomeContext: {
+          effectiveAnnualIncome,
+          defaultAnnualIncome: loaded.annualIncomeInr,
+          totalGlobalAnnualIncome: loaded.totalGlobalAnnualIncomeInr,
+          source: hasOverride ? ("override" as const) : loaded.source,
+          residencyStatus: loaded.residencyStatus,
+        },
+      };
+    }),
 
-  calculate: authedQuery.query(async ({ ctx }) => {
-    const db = getDb();
-    const profile = await db.query.taxProfiles.findFirst({
-      where: eq(taxProfiles.userId, ctx.user.id),
-    });
+  calculate: authedQuery
+    .input(
+      z
+        .object({
+          annualIncomeOverride: safeDecimal({ min: 0 }).nullable().optional(),
+        })
+        .optional(),
+    )
+    .query(async ({ ctx, input }) => {
+      const db = getDb();
+      const profile = await db.query.taxProfiles.findFirst({
+        where: eq(taxProfiles.userId, ctx.user.id),
+      });
 
-    const annualIncome = await loadAnnualIncome(ctx.user.id);
-    if (annualIncome === null) return null;
+      const loaded = await loadIncomeContext(ctx.user.id);
+      if (!loaded) return null;
 
-    const taxProfile: TaxProfileInput = profile ?? emptyTaxProfile;
-    return compareTaxRegimes(annualIncome, taxProfile);
-  }),
+      const hasOverride =
+        input?.annualIncomeOverride !== undefined && input?.annualIncomeOverride !== null;
+      const effectiveAnnualIncome = hasOverride
+        ? Number(input.annualIncomeOverride)
+        : loaded.annualIncomeInr;
+
+      const taxProfile: TaxProfileInput = profile ?? emptyTaxProfile;
+      return {
+        ...compareTaxRegimes(effectiveAnnualIncome, taxProfile),
+        incomeContext: {
+          effectiveAnnualIncome,
+          defaultAnnualIncome: loaded.annualIncomeInr,
+          totalGlobalAnnualIncome: loaded.totalGlobalAnnualIncomeInr,
+          source: hasOverride ? ("override" as const) : loaded.source,
+          residencyStatus: loaded.residencyStatus,
+        },
+      };
+    }),
 });

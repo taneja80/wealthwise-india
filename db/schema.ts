@@ -17,6 +17,7 @@ import type {
   RetirementDestination,
   RetirementReserve,
 } from "@contracts/retirement-planner";
+import type { FinancialProfileCurrencyEntries } from "@contracts/financial-profile";
 
 // ---- Enums ----
 export const roleEnum = pgEnum("role", ["user", "admin"]);
@@ -144,6 +145,7 @@ export const financialProfiles = pgTable("financial_profiles", {
   otherAssets: decimal("otherAssets", { precision: 15, scale: 2 }).default("0"),
   inflationScenario: inflationScenarioEnum("inflationScenario").default("moderate"),
   planningHorizon: integer("planningHorizon").default(30),
+  currencyEntries: jsonb("currencyEntries").$type<FinancialProfileCurrencyEntries | null>(),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
 });
@@ -223,6 +225,8 @@ export const assetHoldings = pgTable("asset_holdings", {
   country: varchar("country", { length: 8 }).default("IN").notNull(),
   accountType: varchar("accountType", { length: 20 }).default("resident").notNull(),
   terPercent: decimal("terPercent", { precision: 5, scale: 3 }),
+  assetClassLabel: varchar("assetClassLabel", { length: 80 }),
+  nativeMonthlySip: decimal("nativeMonthlySip", { precision: 15, scale: 2 }),
   createdAt: timestamp("createdAt", { mode: "date" }).defaultNow().notNull(),
   updatedAt: timestamp("updatedAt", { mode: "date" }).defaultNow().notNull().$onUpdate(() => new Date()),
 });

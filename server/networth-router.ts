@@ -3,7 +3,8 @@ import { createRouter, authedQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { assetHoldings, financialProfiles, netWorthSnapshots } from "@db/schema";
 import { desc, eq } from "drizzle-orm";
-import { refreshAllNavValues, refreshLivePrices } from "./asset-router";
+import { refreshAllNavValues, refreshHoldingsFxValues, refreshLivePrices } from "./asset-router";
+import { refreshProfileFxForUser } from "./profile-router";
 
 /** Minimum interval between valuation refreshes triggered by snapshots. */
 export const VALUATION_REFRESH_THROTTLE_MS = 15 * 60 * 1000;
@@ -102,6 +103,8 @@ export const netWorthRouter = createRouter({
       // Valuation refresh is best-effort — never let it block the snapshot
       await refreshAllNavValues(db, userId).catch(() => undefined);
       await refreshLivePrices(db, userId).catch(() => undefined);
+      await refreshHoldingsFxValues(db, userId, false).catch(() => undefined);
+      await refreshProfileFxForUser(db, userId, false).catch(() => undefined);
     }
 
     const [holdings, fProfile] = await Promise.all([

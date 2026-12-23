@@ -37,7 +37,7 @@ const CURRENCY_META: Record<string, { name: string; symbol: string; flag: string
   AUD: { name: "Australian Dollar", symbol: "A$", flag: "🇦🇺" },
   JPY: { name: "Japanese Yen", symbol: "¥", flag: "🇯🇵" },
   CHF: { name: "Swiss Franc", symbol: "CHF", flag: "🇨🇭" },
-  CNY: { name: "Chinese Yuan", symbol: "¥", flag: "🇨🇳" },
+  CNY: { name: "Chinese Yuan", symbol: "CN¥", flag: "🇨🇳" },
   HKD: { name: "Hong Kong Dollar", symbol: "HK$", flag: "🇭🇰" },
   SAR: { name: "Saudi Riyal", symbol: "﷼", flag: "🇸🇦" },
   KWD: { name: "Kuwaiti Dinar", symbol: "د.ك", flag: "🇰🇼" },

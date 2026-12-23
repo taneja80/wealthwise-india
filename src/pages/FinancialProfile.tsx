@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/providers/trpc";
 import { useNavigate } from "react-router";
@@ -14,17 +14,58 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { motion } from "framer-motion";
-import { ArrowRight, ArrowLeft, Wallet, CheckCircle2, Info } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import {
+  ArrowRight,
+  ArrowLeft,
+  Wallet,
+  CheckCircle2,
+  Info,
+  Plus,
+  Trash2,
+  RefreshCw,
+} from "lucide-react";
 import { toast } from "sonner";
+import {
+  ASSET_CLASS_PRESETS,
+  CALCULATION_BASE_CURRENCIES,
+  SUPPORTED_CURRENCIES,
+  type CoreAssetClass,
+} from "@contracts/constants";
+import {
+  computeFinancialProfileTotalsInr,
+  hydrateLegacyFinancialProfileEntries,
+  type CurrencyMoneyItem,
+  type FinancialProfileCurrencyEntries,
+  type ProfileAssetItem,
+} from "@contracts/financial-profile";
+import { useDisplayCurrency } from "@/providers/currency";
+import { AssetClassSelect } from "@/components/AssetClassSelect";
+
+const COUNTRY_DEFAULT_CURRENCY: Record<string, string> = {
+  IN: "INR",
+  US: "USD",
+  SG: "SGD",
+  HK: "HKD",
+  AU: "AUD",
+  CA: "CAD",
+  EU: "EUR",
+  IE: "EUR",
+  GB: "GBP",
+  AE: "AED",
+  TH: "THB",
+};
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
 
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   return (
     <div className="flex items-center gap-1.5">
-      <Label>{label}</Label>
+      <Label className="text-sm font-medium text-[#0f1a2e]">{label}</Label>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Info className="w-3 h-3 text-muted-foreground/50 cursor-help" />
+          <Info className="w-3.5 h-3.5 text-muted-foreground/60 cursor-help" />
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-xs text-xs">
           <p>{tip}</p>
@@ -34,65 +75,232 @@ function TooltipLabel({ label, tip }: { label: string; tip: string }) {
   );
 }
 
+type MoneyListSectionProps = {
+  title: string;
+  tip: string;
+  addLabel: string;
+  items: CurrencyMoneyItem[];
+  onChange: (items: CurrencyMoneyItem[]) => void;
+  defaultCurrency: string;
+  labelPlaceholder: string;
+  amountPlaceholder: string;
+  baseCurrency: string;
+  formatConverted: (amount: number, fromCurrency: string) => string;
+  allowEmpty?: boolean;
+};
+
+function MoneyListSection({
+  title,
+  tip,
+  addLabel,
+  items,
+  onChange,
+  defaultCurrency,
+  labelPlaceholder,
+  amountPlaceholder,
+  baseCurrency,
+  formatConverted,
+  allowEmpty = false,
+}: MoneyListSectionProps) {
+  const updateItem = (id: string, patch: Partial<CurrencyMoneyItem>) => {
+    onChange(items.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  };
+
+  const removeItem = (id: string) => {
+    onChange(items.filter((item) => item.id !== id));
+  };
+
+  const addItem = () => {
+    onChange([
+      ...items,
+      { id: makeId("row"), label: "", amount: 0, currency: defaultCurrency },
+    ]);
+  };
+
+  return (
+    <div className="space-y-2.5 pt-2 border-t border-border/50 first:border-t-0 first:pt-0">
+      <div className="flex items-center justify-between gap-2">
+        <TooltipLabel label={title} tip={tip} />
+        <Button type="button" variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={addItem}>
+          <Plus className="w-3 h-3" />
+          {addLabel}
+        </Button>
+      </div>
+      <div className="space-y-2">
+        {items.map((item) => {
+          const showEquiv = item.amount > 0 && item.currency.toUpperCase() !== baseCurrency;
+          const canRemove = allowEmpty ? items.length > 0 : items.length > 1;
+          return (
+            <div key={item.id} className="space-y-1">
+              <div className="grid grid-cols-12 gap-2 items-center">
+                <div className="col-span-5">
+                  <Input
+                    value={item.label}
+                    placeholder={labelPlaceholder}
+                    className="h-9 text-sm"
+                    onChange={(e) => updateItem(item.id, { label: e.target.value })}
+                  />
+                </div>
+                <div className="col-span-3">
+                  <Input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={item.amount === 0 ? "" : item.amount}
+                    placeholder={amountPlaceholder}
+                    className="h-9 text-sm"
+                    onChange={(e) => {
+                      const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                      updateItem(item.id, { amount: val });
+                    }}
+                  />
+                </div>
+                <div className={canRemove ? "col-span-3" : "col-span-4"}>
+                  <Select
+                    value={item.currency}
+                    onValueChange={(v) => updateItem(item.id, { currency: v })}
+                  >
+                    <SelectTrigger className="h-9 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SUPPORTED_CURRENCIES.map((c) => (
+                        <SelectItem key={c.code} value={c.code} className="text-xs">
+                          {c.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {canRemove && (
+                  <div className="col-span-1 flex justify-end">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-red-500"
+                      aria-label={`Remove ${item.label || "row"}`}
+                      onClick={() => removeItem(item.id)}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+              {showEquiv && (
+                <p className="text-[11px] text-muted-foreground pl-1">
+                  ≈ {formatConverted(item.amount, item.currency)} ({baseCurrency})
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function FinancialProfile() {
   useAuth({ redirectOnUnauthenticated: true });
   const navigate = useNavigate();
   const utils = trpc.useUtils();
+  const {
+    currency: baseCurrency,
+    setCurrency: setBaseCurrency,
+    rates,
+    isFallback,
+    format,
+    convert,
+    refreshRates,
+  } = useDisplayCurrency();
+
   const [step, setStep] = useState(1);
+  const [hydrated, setHydrated] = useState(false);
+  const [refreshingFx, setRefreshingFx] = useState(false);
 
-  const [formData, setFormData] = useState({
-    monthlyIncome: "",
-    monthlyExpenses: "",
-    emergencyFund: "",
-    totalAssets: "",
-    totalLiabilities: "",
-    equityInvestments: "",
-    debtInvestments: "",
-    realEstate: "",
-    gold: "",
-    otherAssets: "",
-    inflationScenario: "moderate" as const,
-    planningHorizon: "30",
-  });
-
-  // Prefill with the saved profile so revisiting this page doesn't wipe existing data
+  const { data: userProfile } = trpc.profile.getUserProfile.useQuery();
   const { data: existingProfile } = trpc.profile.getFinancialProfile.useQuery();
+
+  const inferredCurrency = useMemo(() => {
+    const country = userProfile?.residenceCountry?.toUpperCase();
+    if (country && COUNTRY_DEFAULT_CURRENCY[country]) {
+      return COUNTRY_DEFAULT_CURRENCY[country];
+    }
+    return baseCurrency;
+  }, [userProfile?.residenceCountry, baseCurrency]);
+
+  const [entries, setEntries] = useState<FinancialProfileCurrencyEntries>(() =>
+    hydrateLegacyFinancialProfileEntries(null, "INR"),
+  );
+  const [inflationScenario, setInflationScenario] = useState<"low" | "moderate" | "high">("moderate");
+  const [planningHorizon, setPlanningHorizon] = useState("30");
+
   useEffect(() => {
-    if (!existingProfile) return;
+    if (hydrated || existingProfile === undefined) return;
     const frameId = requestAnimationFrame(() => {
-      setFormData((prev) => ({
-        monthlyIncome: prev.monthlyIncome || String(Number(existingProfile.monthlyIncome ?? 0) || ""),
-        monthlyExpenses: prev.monthlyExpenses || String(Number(existingProfile.monthlyExpenses ?? 0) || ""),
-        emergencyFund: prev.emergencyFund || String(Number(existingProfile.emergencyFund ?? 0) || ""),
-        totalAssets: prev.totalAssets || String(Number(existingProfile.totalAssets ?? 0) || ""),
-        totalLiabilities: prev.totalLiabilities || String(Number(existingProfile.totalLiabilities ?? 0) || ""),
-        equityInvestments: prev.equityInvestments || String(Number(existingProfile.equityInvestments ?? 0) || ""),
-        debtInvestments: prev.debtInvestments || String(Number(existingProfile.debtInvestments ?? 0) || ""),
-        realEstate: prev.realEstate || String(Number(existingProfile.realEstate ?? 0) || ""),
-        gold: prev.gold || String(Number(existingProfile.gold ?? 0) || ""),
-        otherAssets: prev.otherAssets || String(Number(existingProfile.otherAssets ?? 0) || ""),
-        inflationScenario: (existingProfile.inflationScenario ?? "moderate") as typeof prev.inflationScenario,
-        planningHorizon: prev.planningHorizon !== "30" ? prev.planningHorizon : String(existingProfile.planningHorizon ?? 30),
-      }));
+      if (existingProfile) {
+        if (existingProfile.currencyEntries) {
+          setEntries(existingProfile.currencyEntries);
+        } else {
+          setEntries(hydrateLegacyFinancialProfileEntries(existingProfile, "INR"));
+        }
+        setInflationScenario(existingProfile.inflationScenario ?? "moderate");
+        setPlanningHorizon(String(existingProfile.planningHorizon ?? 30));
+      } else {
+        setEntries(hydrateLegacyFinancialProfileEntries(null, inferredCurrency));
+      }
+      setHydrated(true);
     });
     return () => cancelAnimationFrame(frameId);
-  }, [existingProfile]);
+  }, [existingProfile, hydrated, inferredCurrency]);
 
-  const liveNetWorth = useMemo(() => {
-    const assets = Number(formData.totalAssets) || 0;
-    const liabilities = Number(formData.totalLiabilities) || 0;
-    return assets - liabilities;
-  }, [formData.totalAssets, formData.totalLiabilities]);
+  const formatConvertedInBase = useCallback(
+    (amount: number, fromCurrency: string) => {
+      const converted = convert(amount, fromCurrency, baseCurrency);
+      const sym = baseCurrency === "USD" ? "$" : "₹";
+      const locale = baseCurrency === "INR" ? "en-IN" : "en-US";
+      return `${sym}${Math.round(converted).toLocaleString(locale)}`;
+    },
+    [convert, baseCurrency],
+  );
 
-  const liveMonthlySavings = useMemo(() => {
-    const income = Number(formData.monthlyIncome) || 0;
-    const expenses = Number(formData.monthlyExpenses) || 0;
-    return income - expenses;
-  }, [formData.monthlyIncome, formData.monthlyExpenses]);
+  const liveTotalsInr = useMemo(() => {
+    try {
+      return computeFinancialProfileTotalsInr(entries, rates);
+    } catch {
+      // Fall back to ignoring currencies whose rate hasn't arrived yet during initial load
+      const safeEntries: FinancialProfileCurrencyEntries = {
+        ...entries,
+        incomeItems: entries.incomeItems.filter(
+          (i) => i.currency.toUpperCase() === "INR" || (rates[i.currency.toUpperCase()] ?? 0) > 0,
+        ),
+        expenseItems: entries.expenseItems.filter(
+          (i) => i.currency.toUpperCase() === "INR" || (rates[i.currency.toUpperCase()] ?? 0) > 0,
+        ),
+        emergencyFundItems: entries.emergencyFundItems.filter(
+          (i) => i.currency.toUpperCase() === "INR" || (rates[i.currency.toUpperCase()] ?? 0) > 0,
+        ),
+        liabilityItems: entries.liabilityItems.filter(
+          (i) => i.currency.toUpperCase() === "INR" || (rates[i.currency.toUpperCase()] ?? 0) > 0,
+        ),
+        assetItems: entries.assetItems.filter(
+          (i) => i.currency.toUpperCase() === "INR" || (rates[i.currency.toUpperCase()] ?? 0) > 0,
+        ),
+      };
+      return computeFinancialProfileTotalsInr(safeEntries, rates);
+    }
+  }, [entries, rates]);
+
+  const liveNetWorthInr = liveTotalsInr.totalAssets - liveTotalsInr.totalLiabilities;
+  const liveMonthlySavingsInr = liveTotalsInr.monthlyIncome - liveTotalsInr.monthlyExpenses;
+  const usdRate = rates.USD;
 
   const createFinancialProfile = trpc.profile.createFinancialProfile.useMutation({
     onSuccess: () => {
-      utils.profile.getFinancialProfile.invalidate();
+      void utils.profile.getFinancialProfile.invalidate();
+      void utils.netWorth.history.invalidate();
+      void utils.tax.calculate.invalidate();
+      void utils.cashFlow.get.invalidate();
       if (step === 1) {
         setStep(2);
       }
@@ -100,30 +308,107 @@ export default function FinancialProfile() {
     onError: (err) => toast.error(err.message),
   });
 
+  const refreshProfileFx = trpc.profile.refreshFinancialProfileFx.useMutation({
+    onSuccess: (res) => {
+      void utils.profile.getFinancialProfile.invalidate();
+      void utils.netWorth.history.invalidate();
+      if (res.updated) {
+        toast.success(
+          res.isFallback
+            ? "FX rates refreshed (using fallback rates)"
+            : "FX rates refreshed and INR totals updated",
+        );
+      }
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const handleRefreshFx = async () => {
+    setRefreshingFx(true);
+    try {
+      await refreshRates();
+      if (existingProfile?.currencyEntries) {
+        await refreshProfileFx.mutateAsync();
+      } else {
+        toast.success("Live FX rates refreshed");
+      }
+    } catch {
+      toast.error("Could not refresh FX rates");
+    } finally {
+      setRefreshingFx(false);
+    }
+  };
+
+  const addAssetRow = () => {
+    const defaultPreset = ASSET_CLASS_PRESETS[0];
+    setEntries((prev) => ({
+      ...prev,
+      assetItems: [
+        ...prev.assetItems,
+        {
+          id: makeId("asset"),
+          assetClass: defaultPreset.coreBucket,
+          assetClassLabel: defaultPreset.label,
+          label: "",
+          amount: 0,
+          currency: inferredCurrency,
+        },
+      ],
+    }));
+  };
+
+  const updateAssetRow = (id: string, patch: Partial<ProfileAssetItem>) => {
+    setEntries((prev) => ({
+      ...prev,
+      assetItems: prev.assetItems.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    }));
+  };
+
+  const removeAssetRow = (id: string) => {
+    setEntries((prev) => ({
+      ...prev,
+      assetItems: prev.assetItems.filter((item) => item.id !== id),
+    }));
+  };
+
   const handleSubmit = () => {
+    const sanitizedAssets = entries.assetItems
+      .filter((a) => a.amount > 0 || a.assetClassLabel.trim().length > 0)
+      .map((a) => ({
+        ...a,
+        assetClassLabel: a.assetClassLabel.trim() || "Custom Asset",
+        currency: a.currency.toUpperCase(),
+      }));
+
+    const payloadEntries: FinancialProfileCurrencyEntries = {
+      version: 1,
+      fxUpdatedAt: entries.fxUpdatedAt,
+      incomeItems: entries.incomeItems.map((i) => ({ ...i, currency: i.currency.toUpperCase() })),
+      expenseItems: entries.expenseItems.map((i) => ({ ...i, currency: i.currency.toUpperCase() })),
+      emergencyFundItems: entries.emergencyFundItems.map((i) => ({
+        ...i,
+        currency: i.currency.toUpperCase(),
+      })),
+      liabilityItems: entries.liabilityItems.map((i) => ({
+        ...i,
+        currency: i.currency.toUpperCase(),
+      })),
+      assetItems: sanitizedAssets,
+    };
+
     createFinancialProfile.mutate({
-      monthlyIncome: Number(formData.monthlyIncome),
-      monthlyExpenses: Number(formData.monthlyExpenses),
-      emergencyFund: Number(formData.emergencyFund) || 0,
-      totalAssets: Number(formData.totalAssets) || 0,
-      totalLiabilities: Number(formData.totalLiabilities) || 0,
-      equityInvestments: Number(formData.equityInvestments) || 0,
-      debtInvestments: Number(formData.debtInvestments) || 0,
-      realEstate: Number(formData.realEstate) || 0,
-      gold: Number(formData.gold) || 0,
-      otherAssets: Number(formData.otherAssets) || 0,
-      inflationScenario: formData.inflationScenario,
-      planningHorizon: Number(formData.planningHorizon),
+      currencyEntries: payloadEntries,
+      inflationScenario,
+      planningHorizon: Number(planningHorizon) || 30,
     });
   };
 
+  const hasValidCoreEntries = liveTotalsInr.monthlyIncome > 0 || liveTotalsInr.monthlyExpenses > 0;
+
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="max-w-2xl mx-auto">
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-        >
+      <div className="max-w-3xl mx-auto">
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
           <div className="mb-8">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#d4a843] mb-2">
               Setup · Step 2 of 3
@@ -135,7 +420,7 @@ export default function FinancialProfile() {
               <h1 className="text-2xl font-bold text-[#0f1a2e]">Financial Profile</h1>
             </div>
             <p className="text-muted-foreground">
-              Income, expenses, and assets — the numbers behind your plan
+              Enter income, expenses, and assets in any NRI currency — everything converts cleanly into your chosen base currency.
             </p>
           </div>
 
@@ -144,7 +429,7 @@ export default function FinancialProfile() {
               <TooltipTrigger asChild>
                 <div className={`h-2 flex-1 rounded-full transition-colors cursor-help ${step >= 1 ? "bg-[#d4a843]" : "bg-muted"}`} />
               </TooltipTrigger>
-              <TooltipContent side="bottom" className="text-xs">Income & Assets</TooltipContent>
+              <TooltipContent side="bottom" className="text-xs">Income &amp; Assets</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -157,162 +442,268 @@ export default function FinancialProfile() {
           <Card>
             <CardHeader>
               <CardTitle className="text-lg">
-                {step === 1 ? "Income & Assets" : "All Set!"}
+                {step === 1 ? "Multi-Currency Income, Liabilities & Assets" : "All Set!"}
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-5">
               {step === 1 && (
                 <>
+                  {/* Calculation Base Toggle + Live FX Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-border/60">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-xs font-medium text-[#0f1a2e]">Calculation Base</span>
+                      <div
+                        role="group"
+                        aria-label="Calculation base currency"
+                        className="inline-flex rounded-lg border border-border bg-white p-0.5"
+                      >
+                        {CALCULATION_BASE_CURRENCIES.map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => setBaseCurrency(code)}
+                            className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${
+                              baseCurrency === code
+                                ? "bg-[#1a2744] text-white"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {code === "INR" ? "INR (₹)" : "USD ($)"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      {usdRate ? (
+                        <span>
+                          1 USD ≈ ₹{usdRate.toFixed(2)}
+                          {isFallback ? " (fallback)" : ""}
+                        </span>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs gap-1"
+                        onClick={handleRefreshFx}
+                        disabled={refreshingFx}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${refreshingFx ? "animate-spin" : ""}`} />
+                        Refresh FX
+                      </Button>
+                    </div>
+                  </div>
+
                   {/* Live Summary */}
-                  {(liveNetWorth !== 0 || liveMonthlySavings !== 0) && (
-                    <div className="grid grid-cols-2 gap-3 p-3 bg-muted/50 rounded-xl">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <div className="cursor-help">
-                            <p className="text-xs text-muted-foreground">Live Net Worth</p>
-                            <p className={`font-semibold ${liveNetWorth >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                              {formatCurrency(liveNetWorth)}
-                            </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 bg-muted/50 rounded-xl">
+                    <div>
+                      <p className="text-[11px] text-muted-foreground">Live Net Worth</p>
+                      <p className={`text-sm sm:text-base font-bold ${liveNetWorthInr >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                        {format(liveNetWorthInr)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-muted-foreground">Total Assets</p>
+                      <p className="text-sm sm:text-base font-bold text-[#0f1a2e]">
+                        {format(liveTotalsInr.totalAssets)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-muted-foreground">Total Liabilities</p>
+                      <p className="text-sm sm:text-base font-bold text-[#0f1a2e]">
+                        {format(liveTotalsInr.totalLiabilities)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-muted-foreground">Monthly Savings</p>
+                      <p className={`text-sm sm:text-base font-bold ${liveMonthlySavingsInr >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                        {format(liveMonthlySavingsInr)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Income */}
+                  <MoneyListSection
+                    title="Monthly Income"
+                    tip="Add each income stream (salary, bonus avg, India rent, dividends) in the currency you receive it."
+                    addLabel="Add Income Source"
+                    items={entries.incomeItems}
+                    onChange={(incomeItems) => setEntries((prev) => ({ ...prev, incomeItems }))}
+                    defaultCurrency={inferredCurrency}
+                    labelPlaceholder="e.g., Salary, India Rent"
+                    amountPlaceholder="10,000"
+                    baseCurrency={baseCurrency}
+                    formatConverted={formatConvertedInBase}
+                  />
+
+                  {/* Expenses */}
+                  <MoneyListSection
+                    title="Monthly Expenses"
+                    tip="Add recurring living costs, rent, EMIs, and family support in each currency you pay them."
+                    addLabel="Add Expense"
+                    items={entries.expenseItems}
+                    onChange={(expenseItems) => setEntries((prev) => ({ ...prev, expenseItems }))}
+                    defaultCurrency={inferredCurrency}
+                    labelPlaceholder="e.g., Rent & Living, Parents"
+                    amountPlaceholder="4,000"
+                    baseCurrency={baseCurrency}
+                    formatConverted={formatConvertedInBase}
+                  />
+
+                  {/* Emergency Fund */}
+                  <MoneyListSection
+                    title="Emergency Fund"
+                    tip="Liquid cash reserves across countries. Ideally 6–12 months of living expenses."
+                    addLabel="Add Account"
+                    items={entries.emergencyFundItems}
+                    onChange={(emergencyFundItems) =>
+                      setEntries((prev) => ({ ...prev, emergencyFundItems }))
+                    }
+                    defaultCurrency={inferredCurrency}
+                    labelPlaceholder="e.g., NRE Savings, SG Bank"
+                    amountPlaceholder="25,000"
+                    baseCurrency={baseCurrency}
+                    formatConverted={formatConvertedInBase}
+                  />
+
+                  {/* Liabilities */}
+                  <MoneyListSection
+                    title="Liabilities & Loans"
+                    tip="Outstanding balances on mortgages, auto loans, student loans, or other debt in any currency."
+                    addLabel="Add Liability"
+                    items={entries.liabilityItems}
+                    onChange={(liabilityItems) => setEntries((prev) => ({ ...prev, liabilityItems }))}
+                    defaultCurrency={inferredCurrency}
+                    labelPlaceholder="e.g., India Home Loan, UK Mortgage"
+                    amountPlaceholder="0"
+                    baseCurrency={baseCurrency}
+                    formatConverted={formatConvertedInBase}
+                  />
+
+                  {/* Assets (any class, any currency) */}
+                  <div className="space-y-3 pt-2 border-t border-border/50">
+                    <div className="flex items-center justify-between gap-2">
+                      <TooltipLabel
+                        label="Assets (Any Class, Any Currency)"
+                        tip="Pick from 11 NRI-friendly presets (401k/MPF/CPF, RSUs, Crypto, REITs, etc.) or choose Custom to name your own asset class and pick its optimizer risk bucket."
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs gap-1"
+                        onClick={addAssetRow}
+                      >
+                        <Plus className="w-3 h-3" />
+                        Add Asset
+                      </Button>
+                    </div>
+
+                    <div className="space-y-3">
+                      {entries.assetItems.map((asset) => {
+                        const showEquiv =
+                          asset.amount > 0 && asset.currency.toUpperCase() !== baseCurrency;
+                        return (
+                          <div
+                            key={asset.id}
+                            className="p-3 rounded-lg border border-border/60 bg-white space-y-2.5"
+                          >
+                            <div className="flex items-start gap-2">
+                              <div className="flex-1">
+                                <AssetClassSelect
+                                  assetClass={asset.assetClass as CoreAssetClass}
+                                  assetClassLabel={asset.assetClassLabel}
+                                  onChange={(next) =>
+                                    updateAssetRow(asset.id, {
+                                      assetClass: next.assetClass,
+                                      assetClassLabel: next.assetClassLabel,
+                                    })
+                                  }
+                                />
+                              </div>
+                              {entries.assetItems.length > 1 && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-9 w-9 text-muted-foreground hover:text-red-500 shrink-0"
+                                  aria-label={`Remove ${asset.assetClassLabel || "asset"}`}
+                                  onClick={() => removeAssetRow(asset.id)}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-12 gap-2">
+                              <div className="col-span-5">
+                                <Input
+                                  value={asset.label ?? ""}
+                                  placeholder="Optional note (e.g., HK MPF, VWRA)"
+                                  className="h-9 text-sm"
+                                  onChange={(e) =>
+                                    updateAssetRow(asset.id, { label: e.target.value })
+                                  }
+                                />
+                              </div>
+                              <div className="col-span-4">
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={asset.amount === 0 ? "" : asset.amount}
+                                  placeholder="Amount"
+                                  className="h-9 text-sm"
+                                  onChange={(e) => {
+                                    const val =
+                                      e.target.value === ""
+                                        ? 0
+                                        : Math.max(0, Number(e.target.value) || 0);
+                                    updateAssetRow(asset.id, { amount: val });
+                                  }}
+                                />
+                              </div>
+                              <div className="col-span-3">
+                                <Select
+                                  value={asset.currency}
+                                  onValueChange={(v) => updateAssetRow(asset.id, { currency: v })}
+                                >
+                                  <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {SUPPORTED_CURRENCIES.map((c) => (
+                                      <SelectItem key={c.code} value={c.code} className="text-xs">
+                                        {c.label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            </div>
+
+                            {showEquiv && (
+                              <p className="text-[11px] text-muted-foreground">
+                                ≈ {formatConvertedInBase(asset.amount, asset.currency)} ({baseCurrency})
+                              </p>
+                            )}
                           </div>
-                        </TooltipTrigger>
-                        <TooltipContent side="top" className="text-xs">
-                          <p>Total Assets minus Total Liabilities. Updates as you type.</p>
-                        </TooltipContent>
-                      </Tooltip>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <div className="cursor-help">
-                            <p className="text-xs text-muted-foreground">Monthly Savings</p>
-                            <p className={`font-semibold ${liveMonthlySavings >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                              {formatCurrency(liveMonthlySavings)}
-                            </p>
-                          </div>
-                        </TooltipTrigger>
-                        <TooltipContent side="top" className="text-xs">
-                          <p>Monthly Income minus Monthly Expenses. Positive means you are saving money.</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
-                  )}
-
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <TooltipLabel label="Monthly Income (₹)" tip="Total monthly income from all sources: salary, business, rental income, dividends, etc." />
-                      <Input
-                        id="monthlyIncome"
-                        type="number"
-                        placeholder="75,000"
-                        value={formData.monthlyIncome}
-                        onChange={(e) => setFormData({ ...formData, monthlyIncome: e.target.value })}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <TooltipLabel label="Monthly Expenses (₹)" tip="Total monthly outflows including rent, EMI, groceries, bills, education, insurance premiums, etc." />
-                      <Input
-                        id="monthlyExpenses"
-                        type="number"
-                        placeholder="45,000"
-                        value={formData.monthlyExpenses}
-                        onChange={(e) => setFormData({ ...formData, monthlyExpenses: e.target.value })}
-                      />
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <div className="grid sm:grid-cols-2 gap-4">
+                  {/* Planning Assumptions */}
+                  <div className="grid sm:grid-cols-2 gap-4 pt-2 border-t border-border/50">
                     <div className="space-y-2">
-                      <TooltipLabel label="Emergency Fund (₹)" tip="Cash set aside for unexpected events. Ideally 6-12 months of expenses. Kept in liquid/safe instruments." />
-                      <Input
-                        id="emergencyFund"
-                        type="number"
-                        placeholder="3,00,000"
-                        value={formData.emergencyFund}
-                        onChange={(e) => setFormData({ ...formData, emergencyFund: e.target.value })}
+                      <TooltipLabel
+                        label="Inflation Scenario"
+                        tip="Rate at which living costs rise annually. Moderate (6%) is the historical Indian average."
                       />
-                    </div>
-                    <div className="space-y-2">
-                      <TooltipLabel label="Total Assets (₹)" tip="Sum of all your assets: investments, property, gold, cash, vehicles, etc." />
-                      <Input
-                        id="totalAssets"
-                        type="number"
-                        placeholder="50,00,000"
-                        value={formData.totalAssets}
-                        onChange={(e) => setFormData({ ...formData, totalAssets: e.target.value })}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <TooltipLabel label="Total Liabilities (₹)" tip="All debts you owe: home loan, car loan, personal loan, credit card dues, education loan, etc." />
-                      <Input
-                        id="totalLiabilities"
-                        type="number"
-                        placeholder="20,00,000"
-                        value={formData.totalLiabilities}
-                        onChange={(e) => setFormData({ ...formData, totalLiabilities: e.target.value })}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <TooltipLabel label="Equity Investments (₹)" tip="Value of stocks, equity mutual funds (SIP/Lump sum), ELSS, and index funds" />
-                      <Input
-                        id="equityInvestments"
-                        type="number"
-                        placeholder="15,00,000"
-                        value={formData.equityInvestments}
-                        onChange={(e) => setFormData({ ...formData, equityInvestments: e.target.value })}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className="space-y-2">
-                      <TooltipLabel label="Debt/FD/PPF (₹)" tip="Fixed deposits, PPF, EPF, NPS, debt mutual funds, bonds, and other fixed-income instruments" />
-                      <Input
-                        id="debtInvestments"
-                        type="number"
-                        placeholder="5,00,000"
-                        value={formData.debtInvestments}
-                        onChange={(e) => setFormData({ ...formData, debtInvestments: e.target.value })}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <TooltipLabel label="Real Estate (₹)" tip="Current market value of owned property excluding the portion financed by loan" />
-                      <Input
-                        id="realEstate"
-                        type="number"
-                        placeholder="30,00,000"
-                        value={formData.realEstate}
-                        onChange={(e) => setFormData({ ...formData, realEstate: e.target.value })}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <TooltipLabel label="Gold (₹)" tip="Value of physical gold, gold ETFs, sovereign gold bonds, and digital gold" />
-                      <Input
-                        id="gold"
-                        type="number"
-                        placeholder="2,00,000"
-                        value={formData.gold}
-                        onChange={(e) => setFormData({ ...formData, gold: e.target.value })}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <TooltipLabel label="Other Assets (₹)" tip="Cash, collectibles, unlisted equity, or any assets not listed above" />
-                      <Input
-                        id="otherAssets"
-                        type="number"
-                        placeholder="0"
-                        value={formData.otherAssets}
-                        onChange={(e) => setFormData({ ...formData, otherAssets: e.target.value })}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <TooltipLabel label="Inflation Scenario" tip="Rate at which living costs rise annually. Moderate (6%) is the historical Indian average." />
                       <Select
-                        value={formData.inflationScenario}
-                        onValueChange={(v) => setFormData({ ...formData, inflationScenario: v as any })}
+                        value={inflationScenario}
+                        onValueChange={(v) => setInflationScenario(v as "low" | "moderate" | "high")}
                       >
                         <SelectTrigger>
                           <SelectValue />
@@ -325,13 +716,18 @@ export default function FinancialProfile() {
                       </Select>
                     </div>
                     <div className="space-y-2">
-                      <TooltipLabel label="Planning Horizon (Years)" tip="How many years into the future you want projections. Retirement planning usually needs 25-30 years." />
+                      <TooltipLabel
+                        label="Planning Horizon (Years)"
+                        tip="How many years into the future you want projections. Retirement planning usually needs 25–30 years."
+                      />
                       <Input
                         id="planningHorizon"
                         type="number"
+                        min={1}
+                        max={50}
                         placeholder="30"
-                        value={formData.planningHorizon}
-                        onChange={(e) => setFormData({ ...formData, planningHorizon: e.target.value })}
+                        value={planningHorizon}
+                        onChange={(e) => setPlanningHorizon(e.target.value)}
                       />
                     </div>
                   </div>
@@ -339,7 +735,7 @@ export default function FinancialProfile() {
                   <div className="flex items-start gap-2 p-3 bg-blue-50 rounded-lg">
                     <Info className="w-4 h-4 text-blue-500 mt-0.5 flex-shrink-0" />
                     <p className="text-xs text-blue-700">
-                      All values are in Indian Rupees. Enter approximate values — you can always update them later from your profile page.
+                      Each line item saves in its original currency and converts automatically using live FX rates so switching between INR and USD never loses precision. Indian Tax calculations continue to use statutory INR slabs.
                     </p>
                   </div>
 
@@ -351,7 +747,7 @@ export default function FinancialProfile() {
                     <Button
                       className="flex-1 bg-[#1a2744] hover:bg-[#1a2744]/90"
                       onClick={handleSubmit}
-                      disabled={createFinancialProfile.isPending || !formData.monthlyIncome || !formData.monthlyExpenses}
+                      disabled={createFinancialProfile.isPending || !hasValidCoreEntries}
                     >
                       {createFinancialProfile.isPending ? "Saving..." : "Continue"}
                       <ArrowRight className="w-4 h-4 ml-2" />

@@ -141,6 +141,7 @@ export const accountRouter = createRouter({
               otherAssets: fProfile.otherAssets,
               inflationScenario: fProfile.inflationScenario,
               planningHorizon: fProfile.planningHorizon,
+              currencyEntries: fProfile.currencyEntries ?? null,
             }
           : null,
         goals: goalList.map((g) => ({
@@ -156,9 +157,11 @@ export const accountRouter = createRouter({
         })),
         assetHoldings: holdings.map((h) => ({
           assetClass: h.assetClass,
+          assetClassLabel: h.assetClassLabel ?? null,
           instrument: h.instrument,
           currentValue: h.currentValue,
           monthlySip: h.monthlySip,
+          nativeMonthlySip: h.nativeMonthlySip ?? null,
           expectedReturn: h.expectedReturn,
           riskScore: h.riskScore,
           taxTreatment: h.taxTreatment,
@@ -332,6 +335,7 @@ export const accountRouter = createRouter({
             otherAssets: b.financialProfile.otherAssets ?? "0",
             inflationScenario: b.financialProfile.inflationScenario ?? "moderate",
             planningHorizon: b.financialProfile.planningHorizon ?? 30,
+            currencyEntries: b.financialProfile.currencyEntries ?? null,
           });
         }
 
@@ -357,9 +361,11 @@ export const accountRouter = createRouter({
             b.assetHoldings.map((h) => ({
               userId,
               assetClass: h.assetClass,
+              assetClassLabel: h.assetClassLabel ?? null,
               instrument: h.instrument,
               currentValue: h.currentValue,
               monthlySip: h.monthlySip ?? "0",
+              nativeMonthlySip: h.nativeMonthlySip ?? null,
               expectedReturn: h.expectedReturn,
               riskScore: h.riskScore ?? "5.00",
               taxTreatment: h.taxTreatment ?? "equity_ltcg",

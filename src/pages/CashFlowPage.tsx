@@ -15,6 +15,7 @@ import {
   TrendingUp,
   RefreshCw,
   IndianRupee,
+  DollarSign,
   AlertCircle,
   Info,
   ArrowRight,
@@ -38,14 +39,10 @@ import {
   Line,
   ReferenceLine,
 } from "recharts";
-import { formatCurrency, formatCompact } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 import { PlanJourney } from "@/components/PlanJourney";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-
-function chartFormatCurrency(value: number) {
-  return formatCompact(value);
-}
 
 const INFLATION_LABELS: Record<string, { label: string; rate: string }> = {
   low: { label: "Low", rate: "4%" },
@@ -53,16 +50,26 @@ const INFLATION_LABELS: Record<string, { label: string; rate: string }> = {
   high: { label: "High", rate: "8%" },
 };
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+const CustomTooltip = ({
+  active,
+  payload,
+  label,
+  formatVal,
+}: {
+  active?: boolean;
+  payload?: Array<{ color?: string; name?: string; value?: number }>;
+  label?: string | number;
+  formatVal: (v: number) => string;
+}) => {
   if (!active || !payload) return null;
   return (
     <div className="bg-white p-3 rounded-lg shadow-lg border border-border/50 text-sm">
       <p className="font-medium mb-2">Year {label}</p>
-      {payload.map((entry: any, index: number) => (
+      {payload.map((entry, index) => (
         <p key={index} className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
           <span className="text-muted-foreground">{entry.name}:</span>
-          <span className="font-medium">{formatCurrency(entry.value)}</span>
+          <span className="font-medium">{formatVal(Number(entry.value ?? 0))}</span>
         </p>
       ))}
     </div>
@@ -72,6 +79,9 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 export default function CashFlowPage() {
   const { user } = useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const { currency, format, formatCompact } = useDisplayCurrency();
+  const MoneyIcon = currency === "USD" ? DollarSign : IndianRupee;
+  const chartFormatCurrency = (value: number) => formatCompact(value);
   const autoGenerateAttempted = useRef(false);
   const [showAllYears, setShowAllYears] = useState(false);
 
@@ -99,7 +109,7 @@ export default function CashFlowPage() {
   });
   const generateCashFlow = generateMutation.mutate;
 
-  const saveProfile = trpc.profile.createFinancialProfile.useMutation({
+  const updatePlanningSettings = trpc.profile.updatePlanningSettings.useMutation({
     onSuccess: () => {
       void utils.profile.getFinancialProfile.invalidate();
       generateMutation.mutate();
@@ -153,21 +163,8 @@ export default function CashFlowPage() {
       : undefined;
 
   const setInflationScenario = (next: "low" | "moderate" | "high") => {
-    if (!financialProfile || next === scenario || saveProfile.isPending) return;
-    saveProfile.mutate({
-      monthlyIncome: Number(financialProfile.monthlyIncome),
-      monthlyExpenses: Number(financialProfile.monthlyExpenses),
-      emergencyFund: Number(financialProfile.emergencyFund ?? 0),
-      totalAssets: Number(financialProfile.totalAssets ?? 0),
-      totalLiabilities: Number(financialProfile.totalLiabilities ?? 0),
-      equityInvestments: Number(financialProfile.equityInvestments ?? 0),
-      debtInvestments: Number(financialProfile.debtInvestments ?? 0),
-      realEstate: Number(financialProfile.realEstate ?? 0),
-      gold: Number(financialProfile.gold ?? 0),
-      otherAssets: Number(financialProfile.otherAssets ?? 0),
-      inflationScenario: next,
-      planningHorizon: financialProfile.planningHorizon ?? 30,
-    });
+    if (!financialProfile || next === scenario || updatePlanningSettings.isPending) return;
+    updatePlanningSettings.mutate({ inflationScenario: next });
   };
 
   const chartData = displayData.map((d) => ({
@@ -190,7 +187,7 @@ export default function CashFlowPage() {
   const hasGoals = (goals?.length ?? 0) > 0;
   const hasCashFlow = displayData.length > 0;
   const missingProfile = !financialProfile || !userProfile;
-  const isBusy = generateMutation.isPending || saveProfile.isPending;
+  const isBusy = generateMutation.isPending || updatePlanningSettings.isPending;
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -324,8 +321,8 @@ export default function CashFlowPage() {
                 {
                   title: "Starting Net Worth",
                   value: formatCompact(startingNetWorth),
-                  fullValue: formatCurrency(startingNetWorth),
-                  icon: IndianRupee,
+                  fullValue: format(startingNetWorth),
+                  icon: MoneyIcon,
                   color: "text-blue-600",
                   bg: "bg-blue-50",
                   tooltip: "Your current net worth at the beginning of the projection period",
@@ -333,7 +330,7 @@ export default function CashFlowPage() {
                 {
                   title: "Projected Net Worth",
                   value: formatCompact(latest?.netWorth ?? 0),
-                  fullValue: formatCurrency(latest?.netWorth ?? 0),
+                  fullValue: format(latest?.netWorth ?? 0),
                   icon: TrendingUp,
                   color: "text-emerald-600",
                   bg: "bg-emerald-50",
@@ -345,7 +342,7 @@ export default function CashFlowPage() {
                   value: formatCompact(
                     displayData.reduce((sum, d) => sum + (d.savings > 0 ? d.savings : 0), 0),
                   ),
-                  fullValue: formatCurrency(
+                  fullValue: format(
                     displayData.reduce((sum, d) => sum + (d.savings > 0 ? d.savings : 0), 0),
                   ),
                   icon: TrendingUp,
@@ -357,7 +354,7 @@ export default function CashFlowPage() {
                 {
                   title: "Final Age",
                   value: `${latest?.age ?? 0} years`,
-                  icon: IndianRupee,
+                  icon: MoneyIcon,
                   color: "text-slate-600",
                   bg: "bg-slate-50",
                   tooltip: `Age at the end of the planning horizon. Income and expenses step down after retirement (age ${retirementAge}).`,
@@ -433,7 +430,7 @@ export default function CashFlowPage() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                         <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
                         <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={chartFormatCurrency} />
-                        <ReTooltip content={<CustomTooltip />} />
+                        <ReTooltip content={<CustomTooltip formatVal={format} />} />
                         {retirementYear != null && (
                           <ReferenceLine
                             x={retirementYear}
@@ -485,7 +482,7 @@ export default function CashFlowPage() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                         <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
                         <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={chartFormatCurrency} />
-                        <ReTooltip content={<CustomTooltip />} />
+                        <ReTooltip content={<CustomTooltip formatVal={format} />} />
                         <Legend />
                         {retirementYear != null && (
                           <ReferenceLine x={retirementYear} stroke="#1a2744" strokeDasharray="4 4" />
@@ -530,7 +527,7 @@ export default function CashFlowPage() {
                         <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                         <XAxis dataKey="year" stroke="#94a3b8" fontSize={12} />
                         <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={chartFormatCurrency} />
-                        <ReTooltip content={<CustomTooltip />} />
+                        <ReTooltip content={<CustomTooltip formatVal={format} />} />
                         <Legend />
                         <Bar dataKey="Savings" fill="#3b82f6" radius={[4, 4, 0, 0]} />
                         <Bar dataKey="Investments" fill="#d4a843" radius={[4, 4, 0, 0]} />
@@ -607,16 +604,16 @@ export default function CashFlowPage() {
                               </td>
                               <td className="py-2 px-3">{row.age}</td>
                               <td className="text-right py-2 px-3 text-emerald-600">
-                                {formatCurrency(row.income)}
+                                {format(row.income)}
                               </td>
                               <td className="text-right py-2 px-3 text-red-500">
-                                {formatCurrency(row.expenses)}
+                                {format(row.expenses)}
                               </td>
                               <td className="text-right py-2 px-3 text-blue-600">
-                                {formatCurrency(row.savings)}
+                                {format(row.savings)}
                               </td>
                               <td className="text-right py-2 px-3 font-medium">
-                                {formatCurrency(row.netWorth)}
+                                {format(row.netWorth)}
                               </td>
                             </tr>
                           );

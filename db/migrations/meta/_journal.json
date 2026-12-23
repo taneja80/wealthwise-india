@@ -64,6 +64,13 @@
       "when": 1792700000000,
       "tag": "0008_phase4_nominee_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1792800000000,
+      "tag": "0009_nri_multicurrency_asset_classes",
+      "breakpoints": true
     }
   ]
 }

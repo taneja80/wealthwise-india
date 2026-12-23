@@ -90,6 +90,50 @@ describe("jsonBackupSchema", () => {
     expect(res.success).toBe(true);
   });
 
+  it("validates backup payload with currencyEntries, assetClassLabel, and nativeMonthlySip", () => {
+    const res = jsonBackupSchema.safeParse({
+      version: 1,
+      app: "wealthwise-india",
+      backup: {
+        financialProfile: {
+          monthlyIncome: "890000",
+          monthlyExpenses: "300000",
+          currencyEntries: {
+            version: 1,
+            fxUpdatedAt: "2026-12-22T00:00:00.000Z",
+            incomeItems: [{ id: "i1", label: "Salary", amount: 10000, currency: "USD" }],
+            expenseItems: [{ id: "e1", label: "Living", amount: 5000, currency: "SGD" }],
+            emergencyFundItems: [],
+            liabilityItems: [],
+            assetItems: [
+              {
+                id: "a1",
+                assetClass: "international",
+                assetClassLabel: "RSUs / ESOPs / Employer Stock",
+                label: "Company RSUs",
+                amount: 50000,
+                currency: "USD",
+              },
+            ],
+          },
+        },
+        assetHoldings: [
+          {
+            assetClass: "international",
+            assetClassLabel: "RSUs / ESOPs / Employer Stock",
+            instrument: "Employer RSU",
+            currentValue: "4200000",
+            monthlySip: "84000",
+            nativeMonthlySip: "1000",
+            expectedReturn: "10",
+            currency: "USD",
+          },
+        ],
+      },
+    });
+    expect(res.success).toBe(true);
+  });
+
   it("rejects mismatched backup version or malformed payload", () => {
     const bad = jsonBackupSchema.safeParse({
       version: 2,

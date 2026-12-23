@@ -10,7 +10,7 @@ import {
   Landmark,
   AlertCircle,
 } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 import { cn } from "@/lib/utils";
 
 const assetClassLabels: Record<string, string> = {
@@ -56,6 +56,7 @@ export function PortfolioGapsCard({
   variant = "full",
   className,
 }: PortfolioGapsCardProps) {
+  const { format } = useDisplayCurrency();
   if (!ready) {
     if (reason === "no_holdings") {
       return (
@@ -159,7 +160,7 @@ export function PortfolioGapsCard({
                 <p className="text-xs text-muted-foreground mt-0.5">
                   Actual {gap.actualPct}% · Target {gap.targetPct}% ·{" "}
                   {gap.action === "increase" ? "Add" : "Trim"} ~
-                  {formatCurrency(gap.amountToMove)}
+                  {format(gap.amountToMove)}
                 </p>
                 {gap.action === "increase" && gap.mfHintLabel && variant === "full" && (
                   <p className="text-xs text-emerald-700 mt-1">

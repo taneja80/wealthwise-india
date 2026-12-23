@@ -96,6 +96,54 @@ export const jsonBackupSchema = z.object({
         otherAssets: nullableDecStr,
         inflationScenario: z.enum(["low", "moderate", "high"]).nullish(),
         planningHorizon: z.number().int().min(1).max(70).nullish(),
+        currencyEntries: z
+          .object({
+            version: z.literal(1),
+            fxUpdatedAt: z.string().max(64).nullable(),
+            incomeItems: z.array(
+              z.object({
+                id: z.string().min(1).max(64),
+                label: z.string().max(120),
+                amount: z.number().finite().min(0),
+                currency: z.string().length(3),
+              }),
+            ),
+            expenseItems: z.array(
+              z.object({
+                id: z.string().min(1).max(64),
+                label: z.string().max(120),
+                amount: z.number().finite().min(0),
+                currency: z.string().length(3),
+              }),
+            ),
+            emergencyFundItems: z.array(
+              z.object({
+                id: z.string().min(1).max(64),
+                label: z.string().max(120),
+                amount: z.number().finite().min(0),
+                currency: z.string().length(3),
+              }),
+            ),
+            liabilityItems: z.array(
+              z.object({
+                id: z.string().min(1).max(64),
+                label: z.string().max(120),
+                amount: z.number().finite().min(0),
+                currency: z.string().length(3),
+              }),
+            ),
+            assetItems: z.array(
+              z.object({
+                id: z.string().min(1).max(64),
+                assetClass: z.enum(["equity", "debt", "gold", "real_estate", "liquid", "international"]),
+                assetClassLabel: z.string().min(1).max(80),
+                label: z.string().max(120).optional(),
+                amount: z.number().finite().min(0),
+                currency: z.string().length(3),
+              }),
+            ),
+          })
+          .nullish(),
       })
       .nullish(),
     goals: z
@@ -128,9 +176,11 @@ export const jsonBackupSchema = z.object({
       .array(
         z.object({
           assetClass: z.enum(["equity", "debt", "gold", "real_estate", "liquid", "international"]),
+          assetClassLabel: z.string().max(80).nullish(),
           instrument: z.string().min(1).max(255),
           currentValue: decStr,
           monthlySip: nullableDecStr,
+          nativeMonthlySip: nullableDecStr,
           expectedReturn: decStr,
           riskScore: nullableDecStr,
           taxTreatment: z

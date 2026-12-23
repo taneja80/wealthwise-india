@@ -96,8 +96,14 @@ const CustomTooltip = ({
 export default function RetirementPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
-  const { format: formatDisplay, formatCompact: formatDisplayCompact, currency: displayCurrency } =
-    useDisplayCurrency();
+  const {
+    format: formatDisplay,
+    formatCompact: formatDisplayCompact,
+    currency: displayCurrency,
+    symbol,
+    fromINR,
+    toINR,
+  } = useDisplayCurrency();
   const { data: model } = trpc.retirement.getModel.useQuery();
   const { data: calculation } = trpc.retirement.calculate.useQuery();
   const { data: monteCarlo } = trpc.retirement.monteCarlo.useQuery();
@@ -109,36 +115,36 @@ export default function RetirementPage() {
 
   const [form, setForm] = useState({
     retirementAge: model?.retirementAge ?? 60,
-    currentMonthlyExpense: Number(model?.currentMonthlyExpense ?? fProfile?.monthlyExpenses ?? 0),
+    currentMonthlyExpense: Math.round(fromINR(model?.currentMonthlyExpense ?? fProfile?.monthlyExpenses ?? 0)),
     postRetirementExpensePercent: model?.postRetirementExpensePercent ?? 70,
     healthcareInflation: Number(model?.healthcareInflation ?? 10),
     lifestyleInflation: Number(model?.lifestyleInflation ?? 6),
     lifeExpectancy: model?.lifeExpectancy ?? 85,
-    monthlyPension: Number(model?.monthlyPension ?? 0),
-    rentalIncomePostRetirement: Number(model?.rentalIncomePostRetirement ?? 0),
+    monthlyPension: Math.round(fromINR(model?.monthlyPension ?? 0)),
+    rentalIncomePostRetirement: Math.round(fromINR(model?.rentalIncomePostRetirement ?? 0)),
   });
 
-  const [hydrated, setHydrated] = useState(false);
+  const [hydratedCurrency, setHydratedCurrency] = useState<string | null>(null);
 
   useEffect(() => {
-    if ((!model && !fProfile) || hydrated) return;
+    if ((!model && !fProfile) || hydratedCurrency === displayCurrency) return;
 
     const frameId = requestAnimationFrame(() => {
       setForm({
         retirementAge: model?.retirementAge ?? 60,
-        currentMonthlyExpense: Number(model?.currentMonthlyExpense ?? fProfile?.monthlyExpenses ?? 0),
+        currentMonthlyExpense: Math.round(fromINR(model?.currentMonthlyExpense ?? fProfile?.monthlyExpenses ?? 0)),
         postRetirementExpensePercent: model?.postRetirementExpensePercent ?? 70,
         healthcareInflation: Number(model?.healthcareInflation ?? 10),
         lifestyleInflation: Number(model?.lifestyleInflation ?? 6),
         lifeExpectancy: model?.lifeExpectancy ?? 85,
-        monthlyPension: Number(model?.monthlyPension ?? 0),
-        rentalIncomePostRetirement: Number(model?.rentalIncomePostRetirement ?? 0),
+        monthlyPension: Math.round(fromINR(model?.monthlyPension ?? 0)),
+        rentalIncomePostRetirement: Math.round(fromINR(model?.rentalIncomePostRetirement ?? 0)),
       });
-      setHydrated(true);
+      setHydratedCurrency(displayCurrency);
     });
 
     return () => cancelAnimationFrame(frameId);
-  }, [model, fProfile, hydrated]);
+  }, [model, fProfile, displayCurrency, hydratedCurrency, fromINR]);
 
   const saveModel = trpc.retirement.saveModel.useMutation({
     onSuccess: () => {
@@ -154,7 +160,12 @@ export default function RetirementPage() {
   });
 
   const handleSave = () => {
-    saveModel.mutate(form);
+    saveModel.mutate({
+      ...form,
+      currentMonthlyExpense: Math.round(toINR(form.currentMonthlyExpense) * 100) / 100,
+      monthlyPension: Math.round(toINR(form.monthlyPension) * 100) / 100,
+      rentalIncomePostRetirement: Math.round(toINR(form.rentalIncomePostRetirement) * 100) / 100,
+    });
   };
 
   const summary = calculation?.summary;
@@ -307,7 +318,7 @@ export default function RetirementPage() {
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <TooltipLabel label="Monthly Expenses (₹)" tip="Current monthly expenses. Post-retirement expenses are a percentage of this." />
+                  <TooltipLabel label={`Monthly Expenses (${symbol})`} tip="Current monthly expenses. Post-retirement expenses are a percentage of this." />
                   <Input type="number" value={form.currentMonthlyExpense} onChange={(e) => setForm({ ...form, currentMonthlyExpense: Number(e.target.value) })} />
                 </div>
                 <div className="space-y-1">
@@ -330,11 +341,11 @@ export default function RetirementPage() {
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <TooltipLabel label="Monthly Pension (₹)" tip="Expected pension, annuity, or other regular post-retirement income." />
+                    <TooltipLabel label={`Monthly Pension (${symbol})`} tip="Expected pension, annuity, or other regular post-retirement income." />
                     <Input type="number" value={form.monthlyPension} onChange={(e) => setForm({ ...form, monthlyPension: Number(e.target.value) })} />
                   </div>
                   <div className="space-y-1">
-                    <TooltipLabel label="Rental Income (₹)" tip="Expected monthly rental income post-retirement from property." />
+                    <TooltipLabel label={`Rental Income (${symbol})`} tip="Expected monthly rental income post-retirement from property." />
                     <Input type="number" value={form.rentalIncomePostRetirement} onChange={(e) => setForm({ ...form, rentalIncomePostRetirement: Number(e.target.value) })} />
                   </div>
                 </div>

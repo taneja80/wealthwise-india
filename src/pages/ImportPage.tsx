@@ -32,7 +32,10 @@ import {
   ArrowRight,
   Landmark,
 } from "lucide-react";
-import { formatCurrency, formatMoney } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
+import { AssetClassSelect } from "@/components/AssetClassSelect";
+import { type CoreAssetClass } from "@contracts/constants";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 
@@ -46,15 +49,6 @@ const TAX_TREATMENT_VALUES = [
   "tax_free",
   "epf_tax_deferred",
 ] as const;
-
-const assetClassNames: Record<string, string> = {
-  equity: "Equity",
-  debt: "Debt",
-  gold: "Gold",
-  real_estate: "Real Estate",
-  liquid: "Liquid",
-  international: "International",
-};
 
 const ASSET_CLASS_DEFAULTS: Record<AssetClass, { expectedReturn: number; taxTreatment: TaxTreatment; riskScore: number }> = {
   equity: { expectedReturn: 12, taxTreatment: "equity_ltcg", riskScore: 6 },
@@ -99,7 +93,9 @@ type ParsedHolding = {
   investedAmount?: number;
   nativeInvestedAmount?: number;
   monthlySip: number;
+  nativeMonthlySip?: number;
   assetClass: string;
+  assetClassLabel?: string | null;
   taxTreatment: string;
   expectedReturn: number;
   riskScore: number;
@@ -117,6 +113,7 @@ export default function ImportPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const navigate = useNavigate();
   const utils = trpc.useUtils();
+  const { format: formatDisplay } = useDisplayCurrency();
 
   const { data: existingHoldings } = trpc.asset.listHoldings.useQuery();
   const existingCount = existingHoldings?.length ?? 0;
@@ -188,7 +185,9 @@ export default function ImportPage() {
         investedAmount: h.investedAmount,
         nativeInvestedAmount: h.nativeInvestedAmount,
         monthlySip: h.monthlySip,
+        nativeMonthlySip: h.nativeMonthlySip,
         assetClass: isAssetClass(h.assetClass) ? h.assetClass : "equity",
+        assetClassLabel: h.assetClassLabel?.trim() || null,
         expectedReturn: h.expectedReturn,
         riskScore: h.riskScore,
         taxTreatment: isTaxTreatment(h.taxTreatment) ? h.taxTreatment : "equity_ltcg",
@@ -210,21 +209,22 @@ export default function ImportPage() {
     setPreview((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const updateRow = (index: number, field: string, value: string) => {
+  const updateRowAssetClass = (
+    index: number,
+    next: { assetClass: CoreAssetClass; assetClassLabel: string; defaultReturn?: number; defaultTax?: string },
+  ) => {
     setPreview((prev) =>
       prev.map((row, i) => {
         if (i !== index) return row;
-        if (field === "assetClass" && isAssetClass(value)) {
-          const defaults = ASSET_CLASS_DEFAULTS[value];
-          return {
-            ...row,
-            assetClass: value,
-            expectedReturn: defaults.expectedReturn,
-            taxTreatment: defaults.taxTreatment,
-            riskScore: defaults.riskScore,
-          };
-        }
-        return { ...row, [field]: value };
+        const defaults = ASSET_CLASS_DEFAULTS[next.assetClass];
+        return {
+          ...row,
+          assetClass: next.assetClass,
+          assetClassLabel: next.assetClassLabel,
+          expectedReturn: next.defaultReturn ?? defaults.expectedReturn,
+          taxTreatment: next.defaultTax ?? defaults.taxTreatment,
+          riskScore: defaults.riskScore,
+        };
       }),
     );
   };
@@ -350,7 +350,7 @@ export default function ImportPage() {
             <CardHeader>
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <CardTitle className="text-lg">
-                  Preview ({preview.length} holdings — Total: {formatCurrency(totalValue)})
+                  Preview ({preview.length} holdings — Total: {formatDisplay(totalValue)})
                 </CardTitle>
                 <Button variant="ghost" size="sm" onClick={() => setStep("paste")}>
                   ← Back
@@ -366,7 +366,7 @@ export default function ImportPage() {
                       <TableHead>Asset Class</TableHead>
                       <TableHead>Platform &amp; Region</TableHead>
                       <TableHead className="text-right">Cost Basis</TableHead>
-                      <TableHead className="text-right">Value (INR / Native)</TableHead>
+                      <TableHead className="text-right">Value (Base / Native)</TableHead>
                       <TableHead className="text-right">Monthly SIP</TableHead>
                       <TableHead className="text-right">Exp. Return</TableHead>
                       <TableHead className="w-10"></TableHead>
@@ -382,19 +382,12 @@ export default function ImportPage() {
                           )}
                         </TableCell>
                         <TableCell>
-                          <Select
-                            value={row.assetClass}
-                            onValueChange={(v) => updateRow(i, "assetClass", v)}
-                          >
-                            <SelectTrigger className="w-[140px] h-8 text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Object.entries(assetClassNames).map(([k, v]) => (
-                                <SelectItem key={k} value={k}>{v}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                          <AssetClassSelect
+                            compact
+                            assetClass={(isAssetClass(row.assetClass) ? row.assetClass : "equity") as CoreAssetClass}
+                            assetClassLabel={row.assetClassLabel}
+                            onChange={(next) => updateRowAssetClass(i, next)}
+                          />
                         </TableCell>
                         <TableCell className="text-xs">
                           <div className="flex flex-wrap gap-1">
@@ -409,7 +402,7 @@ export default function ImportPage() {
                         <TableCell className="text-right text-xs">
                           {row.investedAmount !== undefined ? (
                             <div>
-                              <div>{formatCurrency(row.investedAmount)}</div>
+                              <div>{formatDisplay(row.investedAmount)}</div>
                               {row.currency && row.currency !== "INR" && row.nativeInvestedAmount !== undefined && (
                                 <div className="text-[10px] text-muted-foreground">
                                   {formatMoney(row.nativeInvestedAmount, row.currency)}
@@ -421,14 +414,14 @@ export default function ImportPage() {
                           )}
                         </TableCell>
                         <TableCell className="text-right">
-                          <div>{formatCurrency(row.currentValue)}</div>
+                          <div>{formatDisplay(row.currentValue)}</div>
                           {row.currency && row.currency !== "INR" && row.nativeCurrentValue !== undefined && (
                             <div className="text-[10px] text-muted-foreground">
                               {formatMoney(row.nativeCurrentValue, row.currency)}
                             </div>
                           )}
                         </TableCell>
-                        <TableCell className="text-right">{formatCurrency(row.monthlySip)}</TableCell>
+                        <TableCell className="text-right">{formatDisplay(row.monthlySip)}</TableCell>
                         <TableCell className="text-right">{row.expectedReturn}%</TableCell>
                         <TableCell>
                           <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => removeRow(i)}>
@@ -442,8 +435,8 @@ export default function ImportPage() {
                       <TableCell></TableCell>
                       <TableCell></TableCell>
                       <TableCell></TableCell>
-                      <TableCell className="text-right">{formatCurrency(totalValue)}</TableCell>
-                      <TableCell className="text-right">{formatCurrency(totalSip)}/mo</TableCell>
+                      <TableCell className="text-right">{formatDisplay(totalValue)}</TableCell>
+                      <TableCell className="text-right">{formatDisplay(totalSip)}/mo</TableCell>
                       <TableCell></TableCell>
                       <TableCell></TableCell>
                     </TableRow>

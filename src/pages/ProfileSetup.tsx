@@ -16,7 +16,12 @@ import {
 import { motion } from "framer-motion";
 import { ArrowRight, ArrowLeft, User, CheckCircle2, Info } from "lucide-react";
 import { toast } from "sonner";
-import { COUNTRIES, RESIDENCY_STATUSES, SUPPORTED_CURRENCIES } from "@contracts/constants";
+import {
+  CALCULATION_BASE_CURRENCIES,
+  COUNTRIES,
+  RESIDENCY_STATUSES,
+  normalizeBaseCurrency,
+} from "@contracts/constants";
 import { useDisplayCurrency } from "@/providers/currency";
 
 function TooltipLabel({ label, tip }: { label: string; tip: string }) {
@@ -66,7 +71,7 @@ export default function ProfileSetup() {
         city: prev.city || existingProfile.city || "",
         residencyStatus: (existingProfile.residencyStatus ?? "resident") as typeof prev.residencyStatus,
         residenceCountry: existingProfile.residenceCountry ?? prev.residenceCountry,
-        displayCurrency: existingProfile.displayCurrency ?? prev.displayCurrency,
+        displayCurrency: normalizeBaseCurrency(existingProfile.displayCurrency ?? prev.displayCurrency),
       }));
     });
     return () => cancelAnimationFrame(frameId);
@@ -233,15 +238,17 @@ export default function ProfileSetup() {
                       </Select>
                     </div>
                     <div className="space-y-2">
-                      <TooltipLabel label="Display Currency" tip="Preferred currency for portfolio & dashboard headlines (you can switch anytime in the sidebar)" />
+                      <TooltipLabel label="Calculation Currency" tip="All income, expenses, and assets you enter in any currency will convert to INR or USD for consistent calculations." />
                       <Select
-                        value={formData.displayCurrency}
-                        onValueChange={(v) => setFormData({ ...formData, displayCurrency: v })}
+                        value={normalizeBaseCurrency(formData.displayCurrency)}
+                        onValueChange={(v) => setFormData({ ...formData, displayCurrency: normalizeBaseCurrency(v) })}
                       >
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          {SUPPORTED_CURRENCIES.map((c) => (
-                            <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>
+                          {CALCULATION_BASE_CURRENCIES.map((code) => (
+                            <SelectItem key={code} value={code}>
+                              {code === "INR" ? "INR (₹)" : "USD ($)"}
+                            </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>

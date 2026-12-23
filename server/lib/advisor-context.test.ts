@@ -51,6 +51,7 @@ describe("advisor-context", () => {
         {
           id: 2,
           assetClass: "international",
+          assetClassLabel: "US Index ETFs",
           instrument: "Vanguard S&P 500 ETF (VOO)",
           ticker: "VOO",
           currentValue: String(80_000 * 85),
@@ -109,6 +110,7 @@ describe("advisor-context", () => {
     expect(context).toContain("Cost Basis & Unrealized P&L");
     expect(context).toContain("Fee Drag: Weighted TER");
     expect(context).toContain("India LTCG & Folio Hygiene");
+    expect(context).toContain("US Index ETFs");
     expect(context).toContain("US-situs exposure $80,000");
     expect(context).toContain("Thailand (Bangkok) (TH/THB, renting");
     expect(context).toContain("INR depreciation assumption 3.5%/yr");

@@ -1,11 +1,11 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { motion } from "framer-motion";
-import { Calculator, IndianRupee, Percent, Clock, Building2, Car, GraduationCap } from "lucide-react";
+import { Calculator, IndianRupee, DollarSign, Percent, Clock, Building2, Car, GraduationCap } from "lucide-react";
 import {
   XAxis,
   YAxis,
@@ -16,7 +16,8 @@ import {
   BarChart,
   Bar,
 } from "recharts";
-import { formatCurrency, formatCompact } from "@/lib/format";
+import { formatMoney, formatMoneyCompact } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 
 function computeEMI(principal: number, annualRate: number, tenureMonths: number): number {
   if (annualRate === 0) return principal / tenureMonths;
@@ -71,22 +72,44 @@ function aggregateByYear(schedule: ReturnType<typeof generateAmortization>) {
   }));
 }
 
-const PRESETS = [
-  { label: "Home Loan", icon: Building2, principal: 5000000, rate: 8.5, tenure: 240 },
-  { label: "Car Loan", icon: Car, principal: 800000, rate: 9.5, tenure: 60 },
-  { label: "Education Loan", icon: GraduationCap, principal: 1500000, rate: 10.5, tenure: 84 },
-];
+const PRESETS_BY_CURRENCY = {
+  INR: [
+    { label: "Home Loan", icon: Building2, principal: 5000000, rate: 8.5, tenure: 240 },
+    { label: "Car Loan", icon: Car, principal: 800000, rate: 9.5, tenure: 60 },
+    { label: "Education Loan", icon: GraduationCap, principal: 1500000, rate: 10.5, tenure: 84 },
+  ],
+  USD: [
+    { label: "Home Loan", icon: Building2, principal: 300000, rate: 6.5, tenure: 360 },
+    { label: "Car Loan", icon: Car, principal: 35000, rate: 6.0, tenure: 60 },
+    { label: "Education Loan", icon: GraduationCap, principal: 60000, rate: 7.0, tenure: 120 },
+  ],
+} as const;
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+const SLIDER_BOUNDS = {
+  INR: { min: 100000, max: 50000000, step: 100000, prepayStep: 50000 },
+  USD: { min: 5000, max: 2000000, step: 5000, prepayStep: 1000 },
+} as const;
+
+const CustomTooltip = ({
+  active,
+  payload,
+  label,
+  currency,
+}: {
+  active?: boolean;
+  payload?: Array<{ color?: string; name?: string; value?: number }>;
+  label?: string | number;
+  currency: string;
+}) => {
   if (!active || !payload) return null;
   return (
     <div className="bg-white p-3 rounded-lg shadow-lg border border-border/50 text-sm">
       <p className="font-medium mb-1">Year {label}</p>
-      {payload.map((entry: any, i: number) => (
+      {payload.map((entry, i) => (
         <p key={i} className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
           <span className="text-muted-foreground">{entry.name}:</span>
-          <span className="font-medium">{formatCurrency(entry.value)}</span>
+          <span className="font-medium">{formatMoney(entry.value, currency)}</span>
         </p>
       ))}
     </div>
@@ -94,10 +117,29 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 };
 
 export default function EMICalculatorPage() {
-  const [principal, setPrincipal] = useState(5000000);
-  const [interestRate, setInterestRate] = useState(8.5);
-  const [tenureMonths, setTenureMonths] = useState(240);
+  const { currency } = useDisplayCurrency();
+  const presets = PRESETS_BY_CURRENCY[currency];
+  const bounds = SLIDER_BOUNDS[currency];
+  const MoneyIcon = currency === "USD" ? DollarSign : IndianRupee;
+
+  const [principal, setPrincipal] = useState<number>(presets[0].principal);
+  const [interestRate, setInterestRate] = useState<number>(presets[0].rate);
+  const [tenureMonths, setTenureMonths] = useState<number>(presets[0].tenure);
   const [prepayment, setPrepayment] = useState(0);
+  const [lastCurrency, setLastCurrency] = useState(currency);
+
+  useEffect(() => {
+    if (currency === lastCurrency) return;
+    const nextPreset = PRESETS_BY_CURRENCY[currency][0];
+    const frameId = requestAnimationFrame(() => {
+      setPrincipal(nextPreset.principal);
+      setInterestRate(nextPreset.rate);
+      setTenureMonths(nextPreset.tenure);
+      setPrepayment(0);
+      setLastCurrency(currency);
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [currency, lastCurrency]);
 
   const effectivePrincipal = Math.max(0, principal - prepayment);
 
@@ -115,7 +157,7 @@ export default function EMICalculatorPage() {
   const tenureYears = Math.floor(tenureMonths / 12);
   const tenureRemMonths = tenureMonths % 12;
 
-  const applyPreset = (preset: typeof PRESETS[number]) => {
+  const applyPreset = (preset: (typeof presets)[number]) => {
     setPrincipal(preset.principal);
     setInterestRate(preset.rate);
     setTenureMonths(preset.tenure);
@@ -133,16 +175,16 @@ export default function EMICalculatorPage() {
       <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
         <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
           <Calculator className="w-6 h-6 text-[#d4a843]" />
-          EMI Calculator
+          EMI Calculator ({currency})
         </h1>
         <p className="text-muted-foreground mt-1">
-          Calculate EMI for home, car, or education loans with amortization schedule
+          Calculate EMI for home, car, or education loans with amortization schedule in {currency}
         </p>
       </motion.div>
 
       {/* Presets */}
       <div className="flex gap-3 flex-wrap">
-        {PRESETS.map((preset) => {
+        {presets.map((preset) => {
           const Icon = preset.icon;
           return (
             <button
@@ -172,16 +214,16 @@ export default function EMICalculatorPage() {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <Label className="flex items-center gap-1.5">
-                    <IndianRupee className="w-3.5 h-3.5" /> Loan Amount
+                    <MoneyIcon className="w-3.5 h-3.5" /> Loan Amount
                   </Label>
-                  <span className="text-sm font-medium">{formatCurrency(principal)}</span>
+                  <span className="text-sm font-medium">{formatMoney(principal, currency)}</span>
                 </div>
                 <Slider
-                  value={[principal]}
+                  value={[Math.min(principal, bounds.max)]}
                   onValueChange={([v]) => handlePrincipalChange(v)}
-                  min={100000}
-                  max={50000000}
-                  step={100000}
+                  min={bounds.min}
+                  max={bounds.max}
+                  step={bounds.step}
                 />
                 <Input
                   type="number"
@@ -205,30 +247,11 @@ export default function EMICalculatorPage() {
                   max={25}
                   step={0.1}
                 />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <Label className="flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" /> Tenure (months)
-                  </Label>
-                  <span className="text-sm font-medium">
-                    {tenureYears > 0 ? `${tenureYears}y` : ""}{tenureRemMonths > 0 ? ` ${tenureRemMonths}m` : ""}
-                  </span>
-                </div>
-                <Slider
-                  value={[tenureMonths]}
-                  onValueChange={([v]) => setTenureMonths(v)}
-                  min={6}
-                  max={360}
-                  step={6}
-                />
                 <Input
                   type="number"
-                  min={1}
-                  max={480}
-                  value={tenureMonths}
-                  onChange={(e) => setTenureMonths(Math.min(480, Math.max(1, Number(e.target.value) || 1)))}
+                  step="0.1"
+                  value={interestRate}
+                  onChange={(e) => setInterestRate(Math.max(0, Number(e.target.value) || 0))}
                   className="mt-2 h-8 text-sm"
                 />
               </div>
@@ -236,20 +259,41 @@ export default function EMICalculatorPage() {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <Label className="flex items-center gap-1.5">
-                    <IndianRupee className="w-3.5 h-3.5" /> Prepayment (optional)
+                    <Clock className="w-3.5 h-3.5" /> Tenure
                   </Label>
-                  <span className="text-sm font-medium">{formatCurrency(prepayment)}</span>
+                  <span className="text-sm font-medium">
+                    {tenureYears}y {tenureRemMonths > 0 ? `${tenureRemMonths}m` : ""}
+                  </span>
+                </div>
+                <Slider
+                  value={[tenureMonths]}
+                  onValueChange={([v]) => setTenureMonths(v)}
+                  min={12}
+                  max={360}
+                  step={6}
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <Label className="flex items-center gap-1.5">
+                    <MoneyIcon className="w-3.5 h-3.5" /> Prepayment (optional)
+                  </Label>
+                  <span className="text-sm font-medium">{formatMoney(prepayment, currency)}</span>
                 </div>
                 <Slider
                   value={[prepayment]}
                   onValueChange={([v]) => setPrepayment(v)}
                   min={0}
-                  max={Math.max(principal, 1)}
-                  step={10000}
+                  max={Math.max(principal, bounds.prepayStep)}
+                  step={bounds.prepayStep}
                 />
-                <p className="text-xs text-muted-foreground mt-1">
-                  One-time prepayment reduces effective principal
-                </p>
+                <Input
+                  type="number"
+                  value={prepayment}
+                  onChange={(e) => setPrepayment(Math.max(0, Math.min(principal, Number(e.target.value) || 0)))}
+                  className="mt-2 h-8 text-sm"
+                />
               </div>
             </CardContent>
           </Card>
@@ -259,40 +303,37 @@ export default function EMICalculatorPage() {
         <motion.div
           initial={{ opacity: 0, x: 10 }}
           animate={{ opacity: 1, x: 0 }}
-          className="lg:col-span-3 space-y-4"
+          className="lg:col-span-3 space-y-5"
         >
-          {/* Summary */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             {[
-              { label: "Monthly EMI", value: formatCompact(emi), color: "text-blue-600" },
-              { label: "Total Interest", value: formatCompact(totalInterest), color: "text-red-500" },
-              { label: "Total Payment", value: formatCompact(totalPayment), color: "text-[#d4a843]" },
-              { label: "Interest / Principal", value: `${interestPercent}%`, color: "text-purple-600" },
+              { label: "Monthly EMI", value: formatMoneyCompact(emi, currency), color: "text-blue-600" },
+              { label: "Total Interest", value: formatMoneyCompact(totalInterest, currency), color: "text-red-500" },
+              { label: "Total Payment", value: formatMoneyCompact(totalPayment, currency), color: "text-[#d4a843]" },
             ].map((stat) => (
-              <Card key={stat.label} className="border-0 shadow-sm">
-                <CardContent className="p-4">
+              <Card key={stat.label}>
+                <CardContent className="p-4 text-center">
                   <p className="text-xs text-muted-foreground">{stat.label}</p>
-                  <p className={`text-lg font-bold ${stat.color}`}>{stat.value}</p>
+                  <p className={`text-lg font-bold mt-1 ${stat.color}`}>{stat.value}</p>
                 </CardContent>
               </Card>
             ))}
           </div>
 
-          {/* Detailed */}
           <Card>
             <CardContent className="p-4">
-              <div className="grid grid-cols-3 gap-4 text-center">
+              <div className="grid sm:grid-cols-3 gap-3 text-center">
                 <div>
                   <p className="text-xs text-muted-foreground">Monthly EMI</p>
-                  <p className="text-sm font-semibold">{formatCurrency(emi)}</p>
+                  <p className="text-sm font-semibold">{formatMoney(emi, currency)}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Total Interest</p>
-                  <p className="text-sm font-semibold text-red-500">{formatCurrency(totalInterest)}</p>
+                  <p className="text-xs text-muted-foreground">Total Interest ({interestPercent}% of loan)</p>
+                  <p className="text-sm font-semibold text-red-500">{formatMoney(totalInterest, currency)}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Total Amount</p>
-                  <p className="text-sm font-semibold text-[#d4a843]">{formatCurrency(totalPayment)}</p>
+                  <p className="text-xs text-muted-foreground">Total Payment</p>
+                  <p className="text-sm font-semibold text-[#d4a843]">{formatMoney(totalPayment, currency)}</p>
                 </div>
               </div>
             </CardContent>
@@ -300,26 +341,26 @@ export default function EMICalculatorPage() {
 
           <Tabs defaultValue="chart">
             <TabsList>
-              <TabsTrigger value="chart">Chart</TabsTrigger>
-              <TabsTrigger value="schedule">Amortization</TabsTrigger>
+              <TabsTrigger value="chart">Principal vs Interest</TabsTrigger>
+              <TabsTrigger value="schedule">Amortization Schedule</TabsTrigger>
             </TabsList>
 
             <TabsContent value="chart">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base">Principal vs Interest (Yearly)</CardTitle>
+                  <CardTitle className="text-base">Yearly Payment Breakdown</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <div className="h-[320px]">
+                  <div className="h-72">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={yearlyData}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                        <XAxis dataKey="year" tick={{ fontSize: 12 }} label={{ value: "Year", position: "insideBottom", offset: -5 }} />
-                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCompact(v)} />
-                        <ReTooltip content={<CustomTooltip />} />
+                        <XAxis dataKey="year" tick={{ fontSize: 11 }} />
+                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatMoneyCompact(v, currency)} />
+                        <ReTooltip content={<CustomTooltip currency={currency} />} />
                         <Legend />
-                        <Bar dataKey="principal" name="Principal" fill="#3b82f6" stackId="emi" radius={[0, 0, 0, 0]} />
-                        <Bar dataKey="interest" name="Interest" fill="#ef4444" stackId="emi" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="principal" name="Principal" stackId="a" fill="#1a2744" radius={[0, 0, 0, 0]} />
+                        <Bar dataKey="interest" name="Interest" stackId="a" fill="#d4a843" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -330,26 +371,26 @@ export default function EMICalculatorPage() {
             <TabsContent value="schedule">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base">Year-wise Amortization</CardTitle>
+                  <CardTitle className="text-base">Year-by-Year Schedule</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <div className="max-h-[400px] overflow-y-auto">
-                    <table className="w-full text-sm">
-                      <thead className="sticky top-0 bg-white">
-                        <tr className="border-b text-muted-foreground">
-                          <th className="text-left py-2 font-medium">Year</th>
-                          <th className="text-right py-2 font-medium">Principal</th>
-                          <th className="text-right py-2 font-medium">Interest</th>
-                          <th className="text-right py-2 font-medium">Total Paid</th>
+                  <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="sticky top-0 bg-white border-b">
+                        <tr>
+                          <th className="text-left py-2">Year</th>
+                          <th className="text-right py-2">Principal</th>
+                          <th className="text-right py-2">Interest</th>
+                          <th className="text-right py-2">Total Paid</th>
                         </tr>
                       </thead>
                       <tbody>
                         {yearlyData.map((row) => (
                           <tr key={row.year} className="border-b border-border/30">
                             <td className="py-1.5">{row.year}</td>
-                            <td className="text-right">{formatCompact(row.principal)}</td>
-                            <td className="text-right text-red-500">{formatCompact(row.interest)}</td>
-                            <td className="text-right font-medium">{formatCompact(row.total)}</td>
+                            <td className="text-right">{formatMoneyCompact(row.principal, currency)}</td>
+                            <td className="text-right text-red-500">{formatMoneyCompact(row.interest, currency)}</td>
+                            <td className="text-right font-medium">{formatMoneyCompact(row.total, currency)}</td>
                           </tr>
                         ))}
                       </tbody>

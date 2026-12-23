@@ -1,4 +1,4 @@
-import { COUNTRY_LABELS } from "@contracts/constants";
+import { COUNTRY_LABELS, resolveAssetClassLabel } from "@contracts/constants";
 import {
   computeCrossBorderGuardrails,
   computeLtcgHarvestingPlan,
@@ -43,6 +43,7 @@ export type AdvisorGoalInput = {
 export type AdvisorHoldingInput = {
   id: number;
   assetClass: string;
+  assetClassLabel?: string | null;
   instrument: string;
   currentValue: string;
   monthlySip: string | null;
@@ -146,7 +147,8 @@ export function buildAdvisorFinancialContext(opts: {
     const totalSip = holdings.reduce((s, h) => s + Number(h.monthlySip ?? 0), 0);
     const byClass: Record<string, number> = {};
     for (const h of holdings) {
-      byClass[h.assetClass] = (byClass[h.assetClass] ?? 0) + Number(h.currentValue);
+      const label = resolveAssetClassLabel(h.assetClass, h.assetClassLabel);
+      byClass[label] = (byClass[label] ?? 0) + Number(h.currentValue);
     }
     const allocStr = Object.entries(byClass)
       .map(

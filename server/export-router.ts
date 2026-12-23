@@ -192,6 +192,7 @@ export const exportRouter = createRouter({
         toCsv(
           [
             "Asset Class",
+            "Asset Class Label",
             "Instrument",
             "Current Value (INR)",
             "Currency",
@@ -202,13 +203,15 @@ export const exportRouter = createRouter({
             "Country",
             "Account Type",
             "TER (%)",
-            "Monthly SIP",
+            "Monthly SIP (INR)",
+            "Native Monthly SIP",
             "Expected Return (%)",
             "Risk Score",
             "Tax Treatment",
           ],
           holdings.map((h) => [
             h.assetClass,
+            h.assetClassLabel,
             h.instrument,
             h.currentValue,
             h.currency,
@@ -220,6 +223,7 @@ export const exportRouter = createRouter({
             h.accountType,
             h.terPercent,
             h.monthlySip,
+            h.nativeMonthlySip,
             h.expectedReturn,
             h.riskScore,
             h.taxTreatment,

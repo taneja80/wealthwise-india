@@ -23,6 +23,39 @@ export function convertFromINR(
   return amountInr / inrPerUnit;
 }
 
+/**
+ * Convert an amount in `fromCurrency` into canonical INR using `inrRates` (`1 unit = X INR`).
+ */
+export function convertToINR(
+  amount: number,
+  fromCurrency: string,
+  inrRates: Record<string, number>,
+): number {
+  const code = (fromCurrency || "INR").toUpperCase();
+  if (code === "INR") return amount;
+  const inrPerUnit = inrRates[code];
+  if (!inrPerUnit || inrPerUnit <= 0 || !Number.isFinite(inrPerUnit)) {
+    return amount;
+  }
+  return amount * inrPerUnit;
+}
+
+/**
+ * Convert an amount from any currency to another via canonical INR rates (`1 unit = X INR`).
+ */
+export function convertCurrency(
+  amount: number,
+  fromCurrency: string,
+  toCurrency: string,
+  inrRates: Record<string, number>,
+): number {
+  const from = (fromCurrency || "INR").toUpperCase();
+  const to = (toCurrency || "INR").toUpperCase();
+  if (from === to) return amount;
+  const inr = convertToINR(amount, from, inrRates);
+  return convertFromINR(inr, to, inrRates);
+}
+
 export function getCurrencySymbol(currency = "INR"): string {
   const code = (currency || "INR").toUpperCase();
   return CURRENCY_SYMBOL_MAP[code] ?? `${code} `;

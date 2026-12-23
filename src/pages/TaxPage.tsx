@@ -26,6 +26,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { TaxJourney } from "@/components/TaxJourney";
@@ -84,6 +85,7 @@ function RegimeCard({
   isRecommended,
   isChosen,
   onChoose,
+  usdEquivalent,
 }: {
   title: string;
   taxPayable: number;
@@ -95,6 +97,7 @@ function RegimeCard({
   isRecommended: boolean;
   isChosen: boolean;
   onChoose: () => void;
+  usdEquivalent?: string | null;
 }) {
   return (
     <div
@@ -126,7 +129,12 @@ function RegimeCard({
           )}
         </div>
       </div>
-      <p className="text-2xl font-bold text-[#0f1a2e]">{formatCurrency(taxPayable)}</p>
+      <div>
+        <p className="text-2xl font-bold text-[#0f1a2e]">{formatCurrency(taxPayable)}</p>
+        {usdEquivalent && (
+          <p className="text-xs text-muted-foreground mt-0.5">≈ {usdEquivalent}</p>
+        )}
+      </div>
       <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
         <span>Effective {effectiveRate}%</span>
         <span className="text-right">Marginal {(marginalRate * 100).toFixed(0)}%</span>
@@ -146,7 +154,18 @@ function RegimeCard({
 export default function TaxPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
-  const { data: savedCalculation } = trpc.tax.calculate.useQuery();
+  const { currency: displayCurrency, format: formatDisplay } = useDisplayCurrency();
+  const [annualIncomeOverrideInput, setAnnualIncomeOverrideInput] = useState("");
+  const parsedOverride =
+    annualIncomeOverrideInput.trim() !== "" &&
+    Number.isFinite(Number(annualIncomeOverrideInput)) &&
+    Number(annualIncomeOverrideInput) >= 0
+      ? Number(annualIncomeOverrideInput)
+      : null;
+
+  const { data: savedCalculation } = trpc.tax.calculate.useQuery(
+    parsedOverride !== null ? { annualIncomeOverride: parsedOverride } : undefined,
+  );
   const { data: profile } = trpc.tax.getProfile.useQuery();
   const { data: financialProfile, isLoading: fpLoading } =
     trpc.profile.getFinancialProfile.useQuery();
@@ -200,7 +219,6 @@ export default function TaxPage() {
 
   const deferredForm = useDeferredValue(form);
   const hasFinancialProfile = Boolean(financialProfile);
-  const annualIncome = Number(financialProfile?.monthlyIncome ?? 0) * 12;
 
   const { data: liveCalculation, isFetching: previewFetching } = trpc.tax.preview.useQuery(
     {
@@ -219,6 +237,7 @@ export default function TaxPage() {
       section80g: deferredForm.section80g,
       ltaClaimed: deferredForm.ltaClaimed,
       hasEpf: deferredForm.hasEpf,
+      annualIncomeOverride: parsedOverride,
     },
     {
       enabled: hasFinancialProfile,
@@ -227,6 +246,13 @@ export default function TaxPage() {
   );
 
   const calculation = liveCalculation ?? savedCalculation ?? null;
+  const incomeContext = calculation?.incomeContext;
+  const annualIncome =
+    incomeContext?.effectiveAnnualIncome ?? Number(financialProfile?.monthlyIncome ?? 0) * 12;
+  const isNriOrOci =
+    incomeContext?.residencyStatus === "nri" ||
+    incomeContext?.residencyStatus === "oci" ||
+    incomeContext?.source === "india_inr_items";
 
   const saveProfile = trpc.tax.saveProfile.useMutation({
     onSuccess: () => {
@@ -415,24 +441,68 @@ export default function TaxPage() {
                 Pulled from Financial Profile so tax stays continuous with your plan inputs.
               </p>
             </CardHeader>
-            <CardContent className="grid sm:grid-cols-3 gap-4">
-              <div className="p-3 rounded-xl bg-muted/40">
-                <p className="text-xs text-muted-foreground">Monthly income</p>
-                <p className="text-lg font-semibold text-[#0f1a2e]">
-                  {formatCurrency(Number(financialProfile?.monthlyIncome ?? 0))}
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-muted/40">
-                <p className="text-xs text-muted-foreground">Annual income (×12)</p>
-                <p className="text-lg font-semibold text-[#0f1a2e]">{formatCurrency(annualIncome)}</p>
-              </div>
-              <div className="flex items-center">
-                <Button variant="outline" asChild className="w-full sm:w-auto">
-                  <Link to="/financial-profile">
-                    Update income
-                    <ExternalLink className="w-3.5 h-3.5 ml-2" />
-                  </Link>
-                </Button>
+            <CardContent className="space-y-4">
+              {isNriOrOci && (
+                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800">
+                  <Info className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
+                  <div className="space-y-1">
+                    <p className="font-medium">
+                      Indian Income Tax is calculated strictly in INR (₹) on India-sourced income.
+                    </p>
+                    <p>
+                      {incomeContext?.source === "india_inr_items"
+                        ? `Defaulting to your INR-denominated income items (${formatCurrency(incomeContext.defaultAnnualIncome)}/yr), excluding foreign-currency income (global total ${formatCurrency(incomeContext.totalGlobalAnnualIncome)}/yr).`
+                        : "Enter an override below if only part of your income is taxable in India."}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid sm:grid-cols-3 gap-4">
+                <div className="p-3 rounded-xl bg-muted/40">
+                  <p className="text-xs text-muted-foreground">Default annual (INR)</p>
+                  <p className="text-lg font-semibold text-[#0f1a2e]">
+                    {formatCurrency(incomeContext?.defaultAnnualIncome ?? annualIncome)}
+                  </p>
+                  {displayCurrency === "USD" && (
+                    <p className="text-xs text-muted-foreground">
+                      ≈ {formatDisplay(incomeContext?.defaultAnnualIncome ?? annualIncome)}
+                    </p>
+                  )}
+                </div>
+                <div className="p-3 rounded-xl bg-muted/40 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="tax-annual-override" className="text-xs text-muted-foreground">
+                      India-Taxable Annual Income (₹)
+                    </Label>
+                    {parsedOverride !== null && (
+                      <button
+                        type="button"
+                        onClick={() => setAnnualIncomeOverrideInput("")}
+                        className="text-[11px] text-[#d4a843] hover:underline"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                  <Input
+                    id="tax-annual-override"
+                    type="number"
+                    min={0}
+                    placeholder={String(Math.round(incomeContext?.defaultAnnualIncome ?? annualIncome))}
+                    value={annualIncomeOverrideInput}
+                    onChange={(e) => setAnnualIncomeOverrideInput(e.target.value)}
+                    className="h-8 text-sm bg-white"
+                  />
+                </div>
+                <div className="flex items-center">
+                  <Button variant="outline" asChild className="w-full sm:w-auto">
+                    <Link to="/financial-profile">
+                      Update income
+                      <ExternalLink className="w-3.5 h-3.5 ml-2" />
+                    </Link>
+                  </Button>
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -455,6 +525,16 @@ export default function TaxPage() {
                       : calculation.newRegime.taxPayable,
                   )}
                 </p>
+                {displayCurrency === "USD" && (
+                  <p className="text-xs text-muted-foreground">
+                    ≈{" "}
+                    {formatDisplay(
+                      calculation.recommendedRegime === "old"
+                        ? calculation.oldRegime.taxPayable
+                        : calculation.newRegime.taxPayable,
+                    )}
+                  </p>
+                )}
               </CardContent>
             </Card>
             <Card>
@@ -463,6 +543,11 @@ export default function TaxPage() {
                 <p className="text-xl font-bold text-[#d4a843]">
                   {formatCurrency(calculation.savingsPotential)}
                 </p>
+                {displayCurrency === "USD" && (
+                  <p className="text-xs text-muted-foreground">
+                    ≈ {formatDisplay(calculation.savingsPotential)}
+                  </p>
+                )}
               </CardContent>
             </Card>
             <Card>
@@ -771,6 +856,11 @@ export default function TaxPage() {
                       isRecommended={calculation.recommendedRegime === "old"}
                       isChosen={form.regime === "old"}
                       onChoose={() => applyAction({ type: "regime", value: "old" })}
+                      usdEquivalent={
+                        displayCurrency === "USD"
+                          ? formatDisplay(calculation.oldRegime.taxPayable)
+                          : null
+                      }
                     />
                     <RegimeCard
                       title="New regime"
@@ -783,6 +873,11 @@ export default function TaxPage() {
                       isRecommended={calculation.recommendedRegime === "new"}
                       isChosen={form.regime === "new"}
                       onChoose={() => applyAction({ type: "regime", value: "new" })}
+                      usdEquivalent={
+                        displayCurrency === "USD"
+                          ? formatDisplay(calculation.newRegime.taxPayable)
+                          : null
+                      }
                     />
                     <div className="flex items-center justify-between p-2 rounded-lg bg-emerald-50 border border-emerald-200">
                       <span className="text-sm font-medium text-emerald-700">

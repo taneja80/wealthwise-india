@@ -52,7 +52,8 @@ import {
   PieChart,
   Calculator,
 } from "lucide-react";
-import { formatCurrency, formatCompact, formatPercent } from "@/lib/format";
+import { formatMoney, formatMoneyCompact, formatPercent } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 import { toast } from "sonner";
 import { PlanJourney } from "@/components/PlanJourney";
 
@@ -223,6 +224,7 @@ export default function GoalsPage() {
   const { user } = useAuth({ redirectOnUnauthenticated: true });
   const navigate = useNavigate();
   const utils = trpc.useUtils();
+  const { currency, symbol, format, formatCompact, fromINR, toINR } = useDisplayCurrency();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<number | null>(null);
   const [planningGoalId, setPlanningGoalId] = useState<number | null>(null);
@@ -332,7 +334,7 @@ export default function GoalsPage() {
     setFormData({
       name: template.name,
       category: template.category as any,
-      targetAmount: String(template.defaultAmount),
+      targetAmount: String(Math.round(fromINR(template.defaultAmount))),
       currentAmount: "0",
       timelineYears: String(template.defaultYears),
       priority: "medium",
@@ -343,29 +345,32 @@ export default function GoalsPage() {
   };
 
   const handleSubmit = () => {
+    const targetInr = Math.round(toINR(Number(formData.targetAmount)) * 100) / 100;
+    const currentInr = Math.round(toINR(Number(formData.currentAmount) || 0) * 100) / 100;
+    const monthlyInr = Math.round(toINR(Number(formData.monthlyContribution) || 0) * 100) / 100;
     if (editingGoal) {
       updateGoal.mutate({
         id: editingGoal,
         name: formData.name,
         category: formData.category,
-        targetAmount: Number(formData.targetAmount),
-        currentAmount: Number(formData.currentAmount),
+        targetAmount: targetInr,
+        currentAmount: currentInr,
         timelineYears: Number(formData.timelineYears),
         priority: formData.priority,
         description: formData.description || undefined,
-        monthlyContribution: Number(formData.monthlyContribution) || 0,
+        monthlyContribution: monthlyInr,
         expectedReturn: Number(formData.expectedReturn),
       });
     } else {
       createGoal.mutate({
         name: formData.name,
         category: formData.category,
-        targetAmount: Number(formData.targetAmount),
-        currentAmount: Number(formData.currentAmount) || 0,
+        targetAmount: targetInr,
+        currentAmount: currentInr,
         timelineYears: Number(formData.timelineYears),
         priority: formData.priority,
         description: formData.description || undefined,
-        monthlyContribution: Number(formData.monthlyContribution) || 0,
+        monthlyContribution: monthlyInr,
         expectedReturn: Number(formData.expectedReturn),
       });
     }
@@ -376,12 +381,12 @@ export default function GoalsPage() {
     setFormData({
       name: goal.name,
       category: goal.category as any,
-      targetAmount: String(goal.targetAmount),
-      currentAmount: String(goal.currentAmount),
+      targetAmount: String(Math.round(fromINR(goal.targetAmount))),
+      currentAmount: String(Math.round(fromINR(goal.currentAmount))),
       timelineYears: String(goal.timelineYears),
       priority: goal.priority as any,
       description: goal.description || "",
-      monthlyContribution: String(goal.monthlyContribution),
+      monthlyContribution: String(Math.round(fromINR(goal.monthlyContribution))),
       expectedReturn: String(goal.expectedReturn),
     });
     setDialogOpen(true);
@@ -549,16 +554,16 @@ export default function GoalsPage() {
                   </p>
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <TooltipLabel label="Target Amount (₹)" tip="The total amount you need to fully achieve this goal" />
+                      <TooltipLabel label={`Target Amount (${symbol})`} tip="The total amount you need to fully achieve this goal" />
                       <Input
                         type="number"
-                        placeholder="5000000"
+                        placeholder={currency === "USD" ? "100000" : "5000000"}
                         value={formData.targetAmount}
                         onChange={(e) => setFormData({ ...formData, targetAmount: e.target.value })}
                       />
                     </div>
                     <div className="space-y-2">
-                      <TooltipLabel label="Already Saved (₹)" tip="How much you have already set aside for this goal" />
+                      <TooltipLabel label={`Already Saved (${symbol})`} tip="How much you have already set aside for this goal" />
                       <Input
                         type="number"
                         placeholder="0"
@@ -599,11 +604,11 @@ export default function GoalsPage() {
                         <div>
                           <p className="text-xs text-muted-foreground">Suggested monthly SIP</p>
                           <p className="text-lg font-bold text-[#0f1a2e]">
-                            {formatCurrency(Math.round(liveRequiredSIP))}
+                            {formatMoney(Math.round(liveRequiredSIP), currency)}
                             <span className="text-xs font-normal text-muted-foreground">/mo</span>
                           </p>
                           <p className="text-xs text-muted-foreground mt-0.5">
-                            Inflation-adjusted target: {formatCompact(inflatedPreviewTarget)} in {formData.timelineYears} years at {formData.expectedReturn || 0}%
+                            Inflation-adjusted target: {formatMoneyCompact(inflatedPreviewTarget, currency)} in {formData.timelineYears} years at {formData.expectedReturn || 0}%
                           </p>
                         </div>
                         <Button
@@ -624,7 +629,7 @@ export default function GoalsPage() {
                     </div>
                   )}
                   <div className="space-y-2">
-                    <TooltipLabel label="Your Monthly SIP (₹)" tip="What you plan to invest every month towards this goal" />
+                    <TooltipLabel label={`Your Monthly SIP (${symbol})`} tip="What you plan to invest every month towards this goal" />
                     <Input
                       type="number"
                       placeholder={canShowSIPPreview ? String(Math.round(liveRequiredSIP)) : "15000"}
@@ -706,13 +711,13 @@ export default function GoalsPage() {
                             <div className="text-right cursor-help">
                               <p className="text-xs text-muted-foreground">Additional SIP needed</p>
                               <p className="font-semibold text-amber-600">
-                                +{formatCurrency(tracking.summary.sipGap)}/mo
+                                +{format(tracking.summary.sipGap)}/mo
                               </p>
                             </div>
                           </TooltipTrigger>
                           <TooltipContent side="left" className="text-xs max-w-xs">
-                            <p>Current total SIP: {formatCurrency(tracking.summary.totalCurrentSIP)}/mo</p>
-                            <p>Required total SIP: {formatCurrency(tracking.summary.totalRequiredSIP)}/mo</p>
+                            <p>Current total SIP: {format(tracking.summary.totalCurrentSIP)}/mo</p>
+                            <p>Required total SIP: {format(tracking.summary.totalRequiredSIP)}/mo</p>
                           </TooltipContent>
                         </Tooltip>
                       )}
@@ -881,7 +886,7 @@ export default function GoalsPage() {
 
                         <div className="flex items-center justify-between text-sm">
                           <span className="text-muted-foreground">
-                            {formatCurrency(goal.currentAmount)} / {formatCurrency(goal.targetAmount)}
+                            {format(goal.currentAmount)} / {format(goal.targetAmount)}
                           </span>
                           <span className="font-medium text-[#d4a843]">{formatPercent(progress)}</span>
                         </div>
@@ -907,7 +912,7 @@ export default function GoalsPage() {
                                   <span className="text-muted-foreground">Your SIP</span>
                                 </div>
                                 <span className="text-muted-foreground">
-                                  {formatCurrency(goal.monthlyContribution)}/mo
+                                  {format(goal.monthlyContribution)}/mo
                                 </span>
                               </div>
                             ) : (
@@ -920,7 +925,7 @@ export default function GoalsPage() {
                                   <span className="text-muted-foreground">SIP gap</span>
                                 </div>
                                 <span className="text-red-500 font-medium">
-                                  +{formatCurrency(gt.sipGap)}/mo
+                                  +{format(gt.sipGap)}/mo
                                 </span>
                               </div>
                             )}
@@ -1043,8 +1048,8 @@ export default function GoalsPage() {
 
         const goToSIPCalc = (opts: { sip?: number; lumpsum?: number }) => {
           const params = new URLSearchParams({
-            sip: String(Math.round(opts.sip ?? requiredSIP)),
-            lumpsum: String(Math.round(opts.lumpsum ?? 0)),
+            sip: String(Math.round(fromINR(opts.sip ?? requiredSIP))),
+            lumpsum: String(Math.round(fromINR(opts.lumpsum ?? 0))),
             return: String(alloc.expectedReturn),
             years: String(years),
             goal: goal.name,
@@ -1073,11 +1078,11 @@ export default function GoalsPage() {
                   </div>
                   <div className="rounded-xl bg-amber-50 border border-amber-100 p-3 text-center">
                     <p className="text-xs text-muted-foreground mb-1">Current SIP</p>
-                    <p className="text-base font-bold text-[#0f1a2e]">{formatCurrency(currentSIP)}/mo</p>
+                    <p className="text-base font-bold text-[#0f1a2e]">{format(currentSIP)}/mo</p>
                   </div>
                   <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-3 text-center">
                     <p className="text-xs text-muted-foreground mb-1">Required SIP</p>
-                    <p className="text-base font-bold text-emerald-600">{formatCurrency(requiredSIP)}/mo</p>
+                    <p className="text-base font-bold text-emerald-600">{format(requiredSIP)}/mo</p>
                   </div>
                 </div>
 
@@ -1134,9 +1139,9 @@ export default function GoalsPage() {
                         <p className="text-xs text-muted-foreground">Invest a fixed amount every month — easiest to sustain</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-lg font-bold text-emerald-600">{formatCurrency(requiredSIP)}<span className="text-xs font-normal text-muted-foreground">/mo</span></p>
+                        <p className="text-lg font-bold text-emerald-600">{format(requiredSIP)}<span className="text-xs font-normal text-muted-foreground">/mo</span></p>
                         {currentSIP > 0 && (
-                          <p className="text-xs text-muted-foreground">↑ {formatCurrency(gt.sipGap)}/mo more needed</p>
+                          <p className="text-xs text-muted-foreground">↑ {format(gt.sipGap)}/mo more needed</p>
                         )}
                       </div>
                     </div>
@@ -1184,7 +1189,7 @@ export default function GoalsPage() {
                           <p className="text-xs text-muted-foreground">Keep current SIP, top-up with a one-time amount</p>
                         </div>
                         <div className="text-right">
-                          <p className="text-sm font-bold text-[#d4a843]">{formatCurrency(currentSIP)}/mo</p>
+                          <p className="text-sm font-bold text-[#d4a843]">{format(currentSIP)}/mo</p>
                           <p className="text-xs font-semibold text-[#d4a843]">+ {formatCompact(hybridLumpsumNeeded)} lumpsum</p>
                         </div>
                       </div>

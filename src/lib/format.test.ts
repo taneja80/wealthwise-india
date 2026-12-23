@@ -7,6 +7,8 @@ import {
   parseFormattedNumber,
   formatCompactWithFull,
   convertFromINR,
+  convertToINR,
+  convertCurrency,
   formatMoney,
   formatMoneyCompact,
 } from "./format";
@@ -172,5 +174,14 @@ describe("multi-currency formatting", () => {
     expect(formatMoneyCompact(15_000_000, "HKD")).toBe("HK$15.0M");
     expect(formatMoneyCompact(-250_000, "USD")).toBe("-$250.0K");
     expect(formatMoneyCompact(2_500_000_000, "THB")).toBe("฿2.5B");
+  });
+
+  it("converts to INR and between arbitrary currencies", () => {
+    const rates = { INR: 1, HKD: 12, USD: 84, SGD: 63 };
+    expect(convertToINR(10_000, "USD", rates)).toBe(840_000);
+    expect(convertToINR(50_000, "INR", rates)).toBe(50_000);
+    expect(convertCurrency(10_000, "USD", "HKD", rates)).toBe(70_000);
+    expect(convertCurrency(10_000, "USD", "USD", rates)).toBe(10_000);
+    expect(convertCurrency(4_000, "SGD", "USD", rates)).toBe(3_000);
   });
 });

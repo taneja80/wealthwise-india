@@ -60,6 +60,10 @@ import {
 import { formatPercent } from "@/lib/format";
 import { setupSteps } from "@/lib/nav";
 import { useDisplayCurrency } from "@/providers/currency";
+import {
+  findAssetClassPreset,
+  resolveAssetClassLabel,
+} from "@contracts/constants";
 
 function timeAgo(timestamp: number): string {
   if (!timestamp) return "";
@@ -76,7 +80,7 @@ function timeAgo(timestamp: number): string {
 export default function Dashboard() {
   const { user, isLoading: authLoading } = useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
-  const { currency, format, formatCompact: formatDispCompact } = useDisplayCurrency();
+  const { currency, format, formatCompact: formatDispCompact, convert } = useDisplayCurrency();
   const { data: userProfile } = trpc.profile.getUserProfile.useQuery(undefined, { enabled: !!user });
   const { data: financialProfile, dataUpdatedAt: fpUpdatedAt } = trpc.profile.getFinancialProfile.useQuery(undefined, { enabled: !!user });
   const { data: goals } = trpc.goals.list.useQuery(undefined, { enabled: !!user });
@@ -142,28 +146,55 @@ export default function Dashboard() {
     enabled: !!user,
   });
 
-  const ALLOC_COLORS: Record<string, string> = {
-    equity: "#6366f1",
-    debt: "#f59e0b",
-    gold: "#d4a843",
-    real_estate: "#10b981",
-    liquid: "#3b82f6",
-    international: "#8b5cf6",
-  };
+  const ALLOC_PALETTE = [
+    "#1a2744",
+    "#8b5cf6",
+    "#d4a843",
+    "#0ea5e9",
+    "#10b981",
+    "#f59e0b",
+    "#3b82f6",
+    "#ec4899",
+    "#f97316",
+    "#14b8a6",
+    "#84cc16",
+    "#6366f1",
+  ];
 
   const allocationData = (() => {
-    if (!holdings || holdings.length === 0) return [];
-    const byClass: Record<string, number> = {};
-    for (const h of holdings) {
-      byClass[h.assetClass] = (byClass[h.assetClass] ?? 0) + Number(h.currentValue);
+    const grouped = new Map<string, { name: string; value: number; color: string }>();
+    const addEntry = (assetClass: string, assetClassLabel: string | null | undefined, valueInr: number) => {
+      if (valueInr <= 0) return;
+      const displayLabel = resolveAssetClassLabel(assetClass, assetClassLabel);
+      const key = displayLabel.trim().toLowerCase();
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.value += valueInr;
+      } else {
+        const presetColor = findAssetClassPreset(assetClass, assetClassLabel)?.color;
+        grouped.set(key, {
+          name: displayLabel,
+          value: valueInr,
+          color: presetColor ?? ALLOC_PALETTE[grouped.size % ALLOC_PALETTE.length],
+        });
+      }
+    };
+
+    if (holdings && holdings.length > 0) {
+      for (const h of holdings) {
+        addEntry(h.assetClass, h.assetClassLabel, Number(h.currentValue) || 0);
+      }
+    } else if (financialProfile?.currencyEntries?.assetItems?.length) {
+      for (const a of financialProfile.currencyEntries.assetItems) {
+        const inrVal = convert(Number(a.amount) || 0, a.currency, "INR");
+        addEntry(a.assetClass, a.assetClassLabel, inrVal);
+      }
     }
-    return Object.entries(byClass)
-      .filter(([, v]) => v > 0)
-      .map(([cls, value]) => ({
-        name: cls.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-        value: Math.round(value),
-        color: ALLOC_COLORS[cls] ?? "#94a3b8",
-      }));
+
+    return Array.from(grouped.values()).map((entry) => ({
+      ...entry,
+      value: Math.round(entry.value),
+    }));
   })();
 
   const nwTrend = (nwHistory ?? []).map((s) => ({

@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { safeDecimal } from "./lib/validation";
 import { fetchAMFIData } from "./mf-router";
 import { convertToINR, fetchQuote, searchSymbols } from "./lib/stock-prices";
-import { getINRRates } from "./currency-router";
+import { getINRRates, getINRRatesWithMeta } from "./currency-router";
 import { computePortfolioAnalytics } from "./lib/portfolio-analytics";
 
 // Asset class parameters for CAPM/Mean-Variance Optimization
@@ -348,6 +348,67 @@ export async function refreshLivePrices(db: Db, userId: number) {
   return { updated, errors };
 }
 
+/**
+ * Re-convert non-INR holdings' native values to canonical INR using latest FX rates.
+ * - Manual (non-ticker) holdings: re-converts `nativeCurrentValue` -> `currentValue`.
+ * - All non-INR holdings with native cost basis / SIP: re-converts `nativeInvestedAmount` and `nativeMonthlySip`.
+ */
+export async function refreshHoldingsFxValues(
+  db: Db,
+  userId: number,
+  forceRefresh = false,
+) {
+  const userHoldings = await db.query.assetHoldings.findMany({
+    where: eq(assetHoldings.userId, userId),
+  });
+  const foreignHoldings = userHoldings.filter(
+    (h) => (h.currency ?? "INR").trim().toUpperCase() !== "INR",
+  );
+  if (foreignHoldings.length === 0) {
+    return { updated: 0, errors: [] as string[], fxUpdatedAt: null as string | null, isFallback: false };
+  }
+
+  const meta = await getINRRatesWithMeta(forceRefresh);
+  let updated = 0;
+  const errors: string[] = [];
+
+  for (const h of foreignHoldings) {
+    const ccy = (h.currency ?? "INR").trim().toUpperCase();
+    const rate = meta.rates[ccy];
+    if (!rate || !Number.isFinite(rate) || rate <= 0) {
+      errors.push(`${h.instrument}: unsupported currency ${ccy}`);
+      continue;
+    }
+
+    const updates: Partial<typeof assetHoldings.$inferInsert> = {};
+    if (!h.ticker && h.nativeCurrentValue != null) {
+      const nativeVal = Number(h.nativeCurrentValue);
+      if (Number.isFinite(nativeVal)) {
+        updates.currentValue = String((Math.round(nativeVal * rate * 100) / 100).toFixed(2));
+      }
+    }
+    if (h.nativeInvestedAmount != null) {
+      const nativeInv = Number(h.nativeInvestedAmount);
+      if (Number.isFinite(nativeInv)) {
+        updates.investedAmount = String((Math.round(nativeInv * rate * 100) / 100).toFixed(2));
+      }
+    }
+    if (h.nativeMonthlySip != null) {
+      const nativeSip = Number(h.nativeMonthlySip);
+      if (Number.isFinite(nativeSip)) {
+        updates.monthlySip = String((Math.round(nativeSip * rate * 100) / 100).toFixed(2));
+      }
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await db.update(assetHoldings).set(updates).where(eq(assetHoldings.id, h.id));
+      updated++;
+    }
+  }
+
+  return { updated, errors, fxUpdatedAt: meta.updatedAt, isFallback: meta.isFallback };
+}
+
 export const assetRouter = createRouter({
   listHoldings: authedQuery.query(async ({ ctx }) => {
     const db = getDb();
@@ -381,6 +442,8 @@ export const assetRouter = createRouter({
         country: z.string().min(2).max(8).default("IN"),
         accountType: z.enum(["resident", "nre", "nro", "offshore", "pension"]).default("resident"),
         terPercent: safeDecimal({ min: 0, max: 10 }).nullable().optional(),
+        assetClassLabel: z.string().trim().max(80).nullable().optional(),
+        nativeMonthlySip: safeDecimal({ min: 0 }).nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -389,7 +452,12 @@ export const assetRouter = createRouter({
       const country = input.country.trim().toUpperCase();
 
       let fxToInr = 1;
-      if (currency !== "INR" && (input.nativeCurrentValue != null || input.nativeInvestedAmount != null)) {
+      if (
+        currency !== "INR" &&
+        (input.nativeCurrentValue != null ||
+          input.nativeInvestedAmount != null ||
+          input.nativeMonthlySip != null)
+      ) {
         const rates = await getINRRates();
         const rate = rates[currency];
         if (!rate || rate <= 0) {
@@ -423,15 +491,28 @@ export const assetRouter = createRouter({
           ? Math.round(input.nativeInvestedAmount * fxToInr * 100) / 100
           : (input.investedAmount ?? input.nativeInvestedAmount ?? null);
 
+      const nativeSip =
+        input.nativeMonthlySip != null
+          ? input.nativeMonthlySip
+          : currency === "INR"
+            ? input.monthlySip
+            : null;
+      const canonicalSip =
+        input.nativeMonthlySip != null && currency !== "INR"
+          ? Math.round(input.nativeMonthlySip * fxToInr * 100) / 100
+          : (input.nativeMonthlySip ?? input.monthlySip);
+
       await db.insert(assetHoldings).values({
         userId: ctx.user.id,
         assetClass: input.assetClass,
+        assetClassLabel: input.assetClassLabel?.trim() || null,
         instrument: input.instrument,
         currentValue: String(canonicalCurrent),
         nativeCurrentValue: nativeCurrent != null ? String(nativeCurrent) : null,
         investedAmount: canonicalInvested != null ? String(canonicalInvested) : null,
         nativeInvestedAmount: nativeInvested != null ? String(nativeInvested) : null,
-        monthlySip: String(input.monthlySip),
+        monthlySip: String(canonicalSip),
+        nativeMonthlySip: nativeSip != null ? String(nativeSip) : null,
         expectedReturn: String(input.expectedReturn),
         riskScore: String(input.riskScore),
         taxTreatment: input.taxTreatment,
@@ -451,9 +532,12 @@ export const assetRouter = createRouter({
     .input(
       z.object({
         id: z.number(),
+        assetClass: z.enum(["equity", "debt", "gold", "real_estate", "liquid", "international"]).optional(),
+        assetClassLabel: z.string().trim().max(80).nullable().optional(),
         instrument: z.string().min(1).max(255).optional(),
         currentValue: safeDecimal({ min: 0 }).optional(),
         monthlySip: safeDecimal({ min: 0 }).optional(),
+        nativeMonthlySip: safeDecimal({ min: 0 }).nullable().optional(),
         expectedReturn: safeDecimal({ min: 0, max: 100 }).optional(),
         schemeCode: z.string().max(20).nullable().optional(),
         units: safeDecimal({ min: 0 }).nullable().optional(),
@@ -482,6 +566,7 @@ export const assetRouter = createRouter({
         nextCurrency !== "INR" &&
         (input.nativeCurrentValue !== undefined ||
           input.nativeInvestedAmount !== undefined ||
+          input.nativeMonthlySip !== undefined ||
           input.currency !== undefined)
       ) {
         const rates = await getINRRates();
@@ -496,6 +581,10 @@ export const assetRouter = createRouter({
       }
 
       const updates: Partial<typeof assetHoldings.$inferInsert> = {};
+      if (input.assetClass !== undefined) updates.assetClass = input.assetClass;
+      if (input.assetClassLabel !== undefined) {
+        updates.assetClassLabel = input.assetClassLabel?.trim() || null;
+      }
       if (input.instrument !== undefined) updates.instrument = input.instrument;
       if (input.currency !== undefined) updates.currency = nextCurrency;
       if (input.nativeCurrentValue !== undefined) {
@@ -543,7 +632,32 @@ export const assetRouter = createRouter({
         }
       }
 
-      if (input.monthlySip !== undefined) updates.monthlySip = String(input.monthlySip);
+      if (input.nativeMonthlySip !== undefined) {
+        updates.nativeMonthlySip =
+          input.nativeMonthlySip != null ? String(input.nativeMonthlySip) : null;
+        if (input.nativeMonthlySip != null) {
+          const inrSip =
+            nextCurrency === "INR"
+              ? input.nativeMonthlySip
+              : Math.round(input.nativeMonthlySip * fxToInr * 100) / 100;
+          updates.monthlySip = String(inrSip);
+        } else {
+          updates.monthlySip = "0";
+        }
+      } else if (input.monthlySip !== undefined) {
+        updates.monthlySip = String(input.monthlySip);
+        if (nextCurrency === "INR") {
+          updates.nativeMonthlySip = String(input.monthlySip);
+        }
+      } else if (input.currency !== undefined && holding.nativeMonthlySip != null) {
+        const nativeSip = Number(holding.nativeMonthlySip);
+        if (Number.isFinite(nativeSip)) {
+          const inrSip =
+            nextCurrency === "INR" ? nativeSip : Math.round(nativeSip * fxToInr * 100) / 100;
+          updates.monthlySip = String(inrSip);
+        }
+      }
+
       if (input.expectedReturn !== undefined) updates.expectedReturn = String(input.expectedReturn);
       if (input.schemeCode !== undefined) updates.schemeCode = input.schemeCode;
       if (input.units !== undefined) updates.units = input.units != null ? String(input.units) : null;
@@ -561,6 +675,11 @@ export const assetRouter = createRouter({
       await db.update(assetHoldings).set(updates).where(eq(assetHoldings.id, input.id));
       return { success: true };
     }),
+
+  /** Re-convert non-INR holdings' native values/cost basis/SIP using fresh live FX rates. */
+  refreshHoldingsFx: authedQuery.mutation(async ({ ctx }) => {
+    return refreshHoldingsFxValues(getDb(), ctx.user.id, true);
+  }),
 
   /**
    * Refresh NAV for a single holding using its schemeCode.

@@ -4,6 +4,7 @@ import { getDb } from "./queries/connection";
 import { assetHoldings } from "@db/schema";
 import { eq } from "drizzle-orm";
 import { getINRRates } from "./currency-router";
+import { resolveAssetClassLabel } from "@contracts/constants";
 
 const UCITS_TICKER_RE = /\b(ucits|vwra|cspx|iwda|vuaa|vuag|eimi|swda|swrd|aggu|iglo|spyl|vusd)\b/i;
 
@@ -513,6 +514,8 @@ const holdingRowSchema = z.object({
   terPercent: z.number().finite().min(0).max(10).optional(),
   units: z.number().finite().positive().optional(),
   ticker: z.string().trim().max(40).optional(),
+  assetClassLabel: z.string().trim().max(80).nullable().optional(),
+  nativeMonthlySip: z.number().finite().min(0).optional(),
 });
 
 export const importRouter = createRouter({
@@ -552,6 +555,7 @@ export const importRouter = createRouter({
           investedAmount: investedAmountInr,
           nativeInvestedAmount: row.nativeInvestedAmount,
           monthlySip: Math.round(row.monthlySip * fx * 100) / 100,
+          nativeMonthlySip: row.monthlySip,
           currency: row.currency,
           platform: row.platform,
           country: row.country,
@@ -562,6 +566,7 @@ export const importRouter = createRouter({
           detectedFormat: parsed.detectedFormat,
           ...classification,
           assetClass,
+          assetClassLabel: resolveAssetClassLabel(assetClass),
         };
       });
     }),
@@ -583,9 +588,11 @@ export const importRouter = createRouter({
       const rows = input.holdings.map((row) => {
         const classification = classifyScheme(row.instrument);
         const ccy = (row.currency ?? "INR").toUpperCase();
+        const assetClass = row.assetClass ?? classification.assetClass;
         return {
           userId: ctx.user.id,
-          assetClass: row.assetClass ?? classification.assetClass,
+          assetClass,
+          assetClassLabel: row.assetClassLabel?.trim() || null,
           instrument: row.instrument,
           currentValue: String(row.currentValue),
           nativeCurrentValue: String(row.nativeCurrentValue ?? row.currentValue),
@@ -597,6 +604,12 @@ export const importRouter = createRouter({
                 ? String(row.investedAmount)
                 : null,
           monthlySip: String(row.monthlySip),
+          nativeMonthlySip:
+            row.nativeMonthlySip !== undefined
+              ? String(row.nativeMonthlySip)
+              : ccy === "INR"
+                ? String(row.monthlySip)
+                : null,
           expectedReturn: String(row.expectedReturn ?? classification.expectedReturn),
           riskScore: String(row.riskScore ?? classification.riskScore),
           taxTreatment: row.taxTreatment ?? classification.taxTreatment,

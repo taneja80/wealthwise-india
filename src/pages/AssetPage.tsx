@@ -71,8 +71,11 @@ import {
   ACCOUNT_TYPE_LABELS,
   COUNTRIES,
   SUPPORTED_CURRENCIES,
+  resolveAssetClassLabel,
+  type CoreAssetClass,
 } from "@contracts/constants";
 import { useDisplayCurrency } from "@/providers/currency";
+import { AssetClassSelect } from "@/components/AssetClassSelect";
 
 const assetClassColors: Record<string, string> = {
   equity: "#1a2744",
@@ -81,15 +84,6 @@ const assetClassColors: Record<string, string> = {
   real_estate: "#10b981",
   liquid: "#3b82f6",
   international: "#8b5cf6",
-};
-
-const assetClassNames: Record<string, string> = {
-  equity: "Equity / Mutual Funds",
-  debt: "Debt / FD / PPF",
-  gold: "Gold / ETFs",
-  real_estate: "Real Estate / REITs",
-  liquid: "Liquid / Savings",
-  international: "International Equity",
 };
 
 const taxTreatmentLabels: Record<string, string> = {
@@ -131,8 +125,13 @@ const CustomTooltip = ({
 export default function AssetPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
-  const { currency: displayCurrency, format, formatCompact: formatDispCompact, formatNative } =
-    useDisplayCurrency();
+  const {
+    currency: displayCurrency,
+    format,
+    formatCompact: formatDispCompact,
+    formatNative,
+    convert,
+  } = useDisplayCurrency();
   const { data: holdings } = trpc.asset.listHoldings.useQuery();
   const { data: analytics } = trpc.asset.portfolioAnalytics.useQuery();
   const { data: projections } = trpc.asset.projectByAssetClass.useQuery();
@@ -143,12 +142,14 @@ export default function AssetPage() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [refreshAllStatus, setRefreshAllStatus] = useState<null | { updated: number; errors: string[] }>(null);
   const [refreshPriceStatus, setRefreshPriceStatus] = useState<null | { updated: number; errors: string[] }>(null);
+  const [refreshFxStatus, setRefreshFxStatus] = useState<null | { updated: number; errors: string[] }>(null);
   const [schemeSearch, setSchemeSearch] = useState("");
   const [schemeSearchTerm, setSchemeSearchTerm] = useState("");
   const [tickerSearch, setTickerSearch] = useState("");
   const [tickerSearchTerm, setTickerSearchTerm] = useState("");
   const [form, setForm] = useState<{
-    assetClass: "equity" | "debt" | "gold" | "real_estate" | "liquid" | "international";
+    assetClass: CoreAssetClass;
+    assetClassLabel: string;
     instrument: string;
     currentValue: string;
     investedAmount: string;
@@ -165,6 +166,7 @@ export default function AssetPage() {
     terPercent: string;
   }>({
     assetClass: "equity",
+    assetClassLabel: resolveAssetClassLabel("equity"),
     instrument: "",
     currentValue: "",
     investedAmount: "",
@@ -189,6 +191,7 @@ export default function AssetPage() {
     setTickerSearchTerm("");
     setForm({
       assetClass: "equity",
+      assetClassLabel: resolveAssetClassLabel("equity"),
       instrument: "",
       currentValue: "",
       investedAmount: "",
@@ -280,13 +283,26 @@ export default function AssetPage() {
     onError: (e) => toast.error(e.message),
   });
 
-  const refreshingAll = refreshAllNAV.isPending || refreshPrices.isPending;
+  const refreshHoldingsFx = trpc.asset.refreshHoldingsFx.useMutation({
+    onSuccess: (data) => {
+      invalidateHoldingsViews();
+      setRefreshFxStatus({ updated: data.updated, errors: data.errors });
+      setTimeout(() => setRefreshFxStatus(null), 5000);
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const refreshingAll =
+    refreshAllNAV.isPending || refreshPrices.isPending || refreshHoldingsFx.isPending;
   const handleRefreshAll = () => {
     refreshAllNAV.mutate();
     refreshPrices.mutate();
+    refreshHoldingsFx.mutate();
   };
   const refreshErrorCount =
-    (refreshAllStatus?.errors.length ?? 0) + (refreshPriceStatus?.errors.length ?? 0);
+    (refreshAllStatus?.errors.length ?? 0) +
+    (refreshPriceStatus?.errors.length ?? 0) +
+    (refreshFxStatus?.errors.length ?? 0);
 
   const { data: tickerResults } = trpc.asset.searchTicker.useQuery(
     { query: tickerSearchTerm },
@@ -327,12 +343,13 @@ export default function AssetPage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {(refreshAllStatus || refreshPriceStatus) && (
+            {(refreshAllStatus || refreshPriceStatus || refreshFxStatus) && (
               <span className="text-xs text-emerald-600 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {[
                   refreshAllStatus && `${refreshAllStatus.updated} NAVs`,
                   refreshPriceStatus && `${refreshPriceStatus.updated} live prices`,
+                  refreshFxStatus && `${refreshFxStatus.updated} FX`,
                 ].filter(Boolean).join(" + ")} updated
                 {refreshErrorCount > 0 && ` · ${refreshErrorCount} failed`}
               </span>
@@ -352,7 +369,7 @@ export default function AssetPage() {
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="text-xs max-w-xs">
-                  Updates every linked holding: latest NAV from AMFI for mutual funds, live market price for stocks & ETFs (foreign prices converted to INR)
+                  Updates every linked holding: latest NAV from AMFI for mutual funds, live market price for stocks &amp; ETFs, and FX rates for non-INR holdings
                 </TooltipContent>
               </Tooltip>
             )}
@@ -389,18 +406,24 @@ export default function AssetPage() {
               <div className="space-y-3 pt-2">
                 <div className="space-y-2">
                   <Label>Asset Class</Label>
-                  <Select
-                    value={form.assetClass}
-                    onValueChange={(v) => setForm({ ...form, assetClass: v as typeof form.assetClass })}
-                    disabled={editingId !== null}
-                  >
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(assetClassNames).map(([k, v]) => (
-                        <SelectItem key={k} value={k}>{v}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <AssetClassSelect
+                    key={editingId ?? "new"}
+                    assetClass={form.assetClass}
+                    assetClassLabel={form.assetClassLabel}
+                    onChange={(next) => {
+                      setForm((prev) => ({
+                        ...prev,
+                        assetClass: next.assetClass,
+                        assetClassLabel: next.assetClassLabel,
+                        ...(editingId === null && next.defaultReturn !== undefined
+                          ? { expectedReturn: String(next.defaultReturn) }
+                          : {}),
+                        ...(editingId === null && next.defaultTax !== undefined
+                          ? { taxTreatment: next.defaultTax }
+                          : {}),
+                      }));
+                    }}
+                  />
                 </div>
 
                 {/* MF Scheme Search — for all mutual-fund-eligible classes */}
@@ -563,7 +586,7 @@ export default function AssetPage() {
                     <Input placeholder="e.g., IBKR, MFCentral, Endowus" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Monthly SIP (₹)</Label>
+                    <Label>Monthly SIP ({form.currency})</Label>
                     <Input type="number" placeholder="10,000" value={form.monthlySip} onChange={(e) => setForm({ ...form, monthlySip: e.target.value })} />
                   </div>
                 </div>
@@ -616,15 +639,19 @@ export default function AssetPage() {
                   onClick={() => {
                     const nativeVal = Number(form.currentValue);
                     const nativeInv = form.investedAmount !== "" ? Number(form.investedAmount) : null;
+                    const nativeSipVal = form.monthlySip !== "" ? Number(form.monthlySip) : 0;
                     const terVal = form.terPercent !== "" ? Number(form.terPercent) : null;
+                    const labelVal = form.assetClassLabel.trim() || resolveAssetClassLabel(form.assetClass);
                     if (editingId !== null) {
                       updateHolding.mutate({
                         id: editingId,
+                        assetClass: form.assetClass,
+                        assetClassLabel: labelVal,
                         instrument: form.instrument,
                         currency: form.currency,
                         nativeCurrentValue: nativeVal,
                         nativeInvestedAmount: nativeInv,
-                        monthlySip: Number(form.monthlySip) || 0,
+                        nativeMonthlySip: nativeSipVal,
                         expectedReturn: Number(form.expectedReturn),
                         schemeCode: form.schemeCode || null,
                         units: form.units ? Number(form.units) : null,
@@ -637,11 +664,13 @@ export default function AssetPage() {
                     } else {
                       createHolding.mutate({
                         assetClass: form.assetClass,
+                        assetClassLabel: labelVal,
                         instrument: form.instrument,
                         currency: form.currency,
                         nativeCurrentValue: nativeVal,
                         nativeInvestedAmount: nativeInv,
-                        monthlySip: Number(form.monthlySip) || 0,
+                        nativeMonthlySip: nativeSipVal,
+                        monthlySip: 0,
                         expectedReturn: Number(form.expectedReturn),
                         taxTreatment: form.taxTreatment,
                         schemeCode: form.schemeCode || undefined,
@@ -775,7 +804,9 @@ export default function AssetPage() {
                       <div className="flex items-start justify-between mb-2">
                         <div className="flex items-center gap-2">
                           <div className="w-3 h-3 rounded-full" style={{ backgroundColor: assetClassColors[h.assetClass] }} />
-                          <span className="text-xs font-medium text-muted-foreground">{assetClassNames[h.assetClass]}</span>
+                          <span className="text-xs font-medium text-muted-foreground">
+                            {resolveAssetClassLabel(h.assetClass, h.assetClassLabel)}
+                          </span>
                         </div>
                         <div className="flex items-center gap-1">
                           {h.schemeCode && h.units && (
@@ -828,12 +859,20 @@ export default function AssetPage() {
                               const hCurrency = (h.currency ?? "INR").toUpperCase();
                               const nativeVal = h.nativeCurrentValue ?? h.currentValue;
                               const nativeInv = h.nativeInvestedAmount ?? h.investedAmount;
+                              const rawSip = Number(h.monthlySip ?? 0);
+                              const nativeSip =
+                                h.nativeMonthlySip != null
+                                  ? Number(h.nativeMonthlySip)
+                                  : hCurrency !== "INR" && rawSip > 0
+                                    ? Math.round(convert(rawSip, "INR", hCurrency) * 100) / 100
+                                    : rawSip;
                               setForm({
-                                assetClass: h.assetClass as typeof form.assetClass,
+                                assetClass: h.assetClass as CoreAssetClass,
+                                assetClassLabel: resolveAssetClassLabel(h.assetClass, h.assetClassLabel),
                                 instrument: h.instrument,
                                 currentValue: String(Number(nativeVal)),
                                 investedAmount: nativeInv != null ? String(Number(nativeInv)) : "",
-                                monthlySip: String(Number(h.monthlySip ?? 0)),
+                                monthlySip: String(nativeSip),
                                 expectedReturn: String(Number(h.expectedReturn ?? 12)),
                                 taxTreatment: (h.taxTreatment ?? "equity_ltcg") as typeof form.taxTreatment,
                                 schemeCode: h.schemeCode ?? "",
@@ -882,7 +921,16 @@ export default function AssetPage() {
                         );
                       })()}
                       <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-muted-foreground">
-                        {Number(h.monthlySip) > 0 && <span>SIP: {format(h.monthlySip)}/mo</span>}
+                        {Number(h.monthlySip) > 0 && (
+                          <span>
+                            SIP: {format(h.monthlySip)}/mo
+                            {(h.currency ?? "INR").toUpperCase() !== displayCurrency && h.nativeMonthlySip != null && (
+                              <span className="ml-1 text-[10px] text-muted-foreground/80">
+                                ({formatNative(h.nativeMonthlySip, h.currency ?? "INR")})
+                              </span>
+                            )}
+                          </span>
+                        )}
                         <span className="text-emerald-600">{h.expectedReturn}% return</span>
                         {h.platform && (
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">{h.platform}</span>

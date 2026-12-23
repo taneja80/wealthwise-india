@@ -16,13 +16,16 @@ import {
   Copy,
   TrendingUp,
   IndianRupee,
+  DollarSign,
   Percent,
   Clock,
   ArrowUpRight,
   ArrowDownRight,
   RotateCcw,
 } from "lucide-react";
-import { formatCompact } from "@/lib/format";
+import { formatMoneyCompact } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
+import type { CalculationBaseCurrency } from "@contracts/constants";
 import {
   LineChart,
   Line,
@@ -41,53 +44,118 @@ import {
   projectScenario,
 } from "@/lib/what-if";
 
-// ---- Preset scenarios ----
+const SLIDER_BOUNDS: Record<
+  CalculationBaseCurrency,
+  {
+    incomeMin: number;
+    incomeMax: number;
+    incomeStep: number;
+    expMin: number;
+    expMax: number;
+    expStep: number;
+    sipMax: number;
+    sipStep: number;
+    savingsMax: number;
+    savingsStep: number;
+    lumpsumMax: number;
+    lumpsumStep: number;
+    emiMax: number;
+    emiStep: number;
+    defaultIncome: number;
+    defaultExpenses: number;
+    defaultSavings: number;
+    defaultSip: number;
+  }
+> = {
+  INR: {
+    incomeMin: 10000,
+    incomeMax: 1000000,
+    incomeStep: 5000,
+    expMin: 5000,
+    expMax: 500000,
+    expStep: 2500,
+    sipMax: 200000,
+    sipStep: 1000,
+    savingsMax: 50000000,
+    savingsStep: 50000,
+    lumpsumMax: 10000000,
+    lumpsumStep: 50000,
+    emiMax: 200000,
+    emiStep: 1000,
+    defaultIncome: 100000,
+    defaultExpenses: 50000,
+    defaultSavings: 500000,
+    defaultSip: 20000,
+  },
+  USD: {
+    incomeMin: 500,
+    incomeMax: 25000,
+    incomeStep: 100,
+    expMin: 250,
+    expMax: 15000,
+    expStep: 100,
+    sipMax: 10000,
+    sipStep: 50,
+    savingsMax: 1000000,
+    savingsStep: 5000,
+    lumpsumMax: 250000,
+    lumpsumStep: 2500,
+    emiMax: 5000,
+    emiStep: 50,
+    defaultIncome: 6000,
+    defaultExpenses: 3500,
+    defaultSavings: 50000,
+    defaultSip: 1000,
+  },
+};
 
-const PRESETS: { label: string; desc: string; overrides: Partial<ScenarioParams> }[] = [
-  {
-    label: "Aggressive Saver",
-    desc: "Higher SIP + step-up",
-    overrides: { name: "Aggressive Saver", monthlySip: 30000, sipStepUp: 15 },
-  },
-  {
-    label: "Early Retirement",
-    desc: "Retire at 50",
-    overrides: { name: "Early Retirement", retirementAge: 50, monthlySip: 25000 },
-  },
-  {
-    label: "Conservative Returns",
-    desc: "8% return, lower risk",
-    overrides: { name: "Conservative", expectedReturn: 8, monthlySip: 20000 },
-  },
-  {
-    label: "High Inflation",
-    desc: "8% inflation scenario",
-    overrides: { name: "High Inflation", inflationRate: 8 },
-  },
-  {
-    label: "Home Loan",
-    desc: "₹40K EMI for 20 years",
-    overrides: { name: "With Home Loan", emiPerMonth: 40000, emiEndYear: 20 },
-  },
-  {
-    label: "Career Growth",
-    desc: "12% income growth",
-    overrides: { name: "Career Growth", incomeGrowth: 12 },
-  },
-];
+function getPresets(currency: CalculationBaseCurrency): {
+  label: string;
+  desc: string;
+  overrides: Partial<ScenarioParams>;
+}[] {
+  if (currency === "USD") {
+    return [
+      { label: "Aggressive Saver", desc: "Higher SIP + step-up", overrides: { name: "Aggressive Saver", monthlySip: 2000, sipStepUp: 15 } },
+      { label: "Early Retirement", desc: "Retire at 50", overrides: { name: "Early Retirement", retirementAge: 50, monthlySip: 1500 } },
+      { label: "Conservative Returns", desc: "7% return, lower risk", overrides: { name: "Conservative", expectedReturn: 7, monthlySip: 1000 } },
+      { label: "High Inflation", desc: "6% inflation scenario", overrides: { name: "High Inflation", inflationRate: 6 } },
+      { label: "Home Loan", desc: "$1.5K EMI for 20 years", overrides: { name: "With Home Loan", emiPerMonth: 1500, emiEndYear: 20 } },
+      { label: "Career Growth", desc: "10% income growth", overrides: { name: "Career Growth", incomeGrowth: 10 } },
+    ];
+  }
+  return [
+    { label: "Aggressive Saver", desc: "Higher SIP + step-up", overrides: { name: "Aggressive Saver", monthlySip: 30000, sipStepUp: 15 } },
+    { label: "Early Retirement", desc: "Retire at 50", overrides: { name: "Early Retirement", retirementAge: 50, monthlySip: 25000 } },
+    { label: "Conservative Returns", desc: "8% return, lower risk", overrides: { name: "Conservative", expectedReturn: 8, monthlySip: 20000 } },
+    { label: "High Inflation", desc: "8% inflation scenario", overrides: { name: "High Inflation", inflationRate: 8 } },
+    { label: "Home Loan", desc: "₹40K EMI for 20 years", overrides: { name: "With Home Loan", emiPerMonth: 40000, emiEndYear: 20 } },
+    { label: "Career Growth", desc: "12% income growth", overrides: { name: "Career Growth", incomeGrowth: 12 } },
+  ];
+}
 
 // ---- Chart tooltip ----
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+const CustomTooltip = ({
+  active,
+  payload,
+  label,
+  currency,
+}: {
+  active?: boolean;
+  payload?: Array<{ color?: string; name?: string; value?: number }>;
+  label?: string | number;
+  currency: string;
+}) => {
   if (!active || !payload) return null;
   return (
     <div className="bg-white p-3 rounded-lg shadow-lg border border-border/50 text-sm max-w-xs">
       <p className="font-medium mb-1.5">Year {label}</p>
-      {payload.map((entry: any, i: number) => (
+      {payload.map((entry, i) => (
         <p key={i} className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: entry.color }} />
           <span className="text-muted-foreground truncate">{entry.name}:</span>
-          <span className="font-medium">{formatCompact(entry.value)}</span>
+          <span className="font-medium">{formatMoneyCompact(entry.value, currency)}</span>
         </p>
       ))}
     </div>
@@ -123,6 +191,7 @@ function ScenarioPanel({
   onRemove,
   onDuplicate,
   canRemove,
+  currency,
 }: {
   params: ScenarioParams;
   onChange: (p: ScenarioParams) => void;
@@ -130,9 +199,13 @@ function ScenarioPanel({
   onDuplicate: () => void;
   canRemove: boolean;
   index: number;
+  currency: CalculationBaseCurrency;
 }) {
   const set = (field: keyof ScenarioParams, value: number | string) =>
     onChange({ ...params, [field]: value });
+  const bounds = SLIDER_BOUNDS[currency];
+  const MoneyIcon = currency === "USD" ? DollarSign : IndianRupee;
+  const fmt = (v: number) => formatMoneyCompact(v, currency);
 
   return (
     <Card className="border-t-4" style={{ borderTopColor: params.color }}>
@@ -158,43 +231,43 @@ function ScenarioPanel({
       <CardContent className="space-y-3 text-sm">
         <SliderField
           label="Monthly Income"
-          icon={<IndianRupee className="w-3 h-3" />}
+          icon={<MoneyIcon className="w-3 h-3" />}
           value={params.monthlyIncome}
           onChange={(v) => set("monthlyIncome", v)}
-          min={10000}
-          max={1000000}
-          step={5000}
-          format={(v) => formatCompact(v)}
+          min={bounds.incomeMin}
+          max={Math.max(bounds.incomeMax, params.monthlyIncome)}
+          step={bounds.incomeStep}
+          format={fmt}
         />
         <SliderField
           label="Monthly Expenses"
-          icon={<IndianRupee className="w-3 h-3" />}
+          icon={<MoneyIcon className="w-3 h-3" />}
           value={params.monthlyExpenses}
           onChange={(v) => set("monthlyExpenses", v)}
-          min={5000}
-          max={500000}
-          step={2500}
-          format={(v) => formatCompact(v)}
+          min={bounds.expMin}
+          max={Math.max(bounds.expMax, params.monthlyExpenses)}
+          step={bounds.expStep}
+          format={fmt}
         />
         <SliderField
           label="Monthly SIP"
-          icon={<IndianRupee className="w-3 h-3" />}
+          icon={<MoneyIcon className="w-3 h-3" />}
           value={params.monthlySip}
           onChange={(v) => set("monthlySip", v)}
           min={0}
-          max={200000}
-          step={1000}
-          format={(v) => formatCompact(v)}
+          max={Math.max(bounds.sipMax, params.monthlySip)}
+          step={bounds.sipStep}
+          format={fmt}
         />
         <SliderField
           label="Current Savings"
-          icon={<IndianRupee className="w-3 h-3" />}
+          icon={<MoneyIcon className="w-3 h-3" />}
           value={params.currentSavings}
           onChange={(v) => set("currentSavings", v)}
           min={0}
-          max={50000000}
-          step={50000}
-          format={(v) => formatCompact(v)}
+          max={Math.max(bounds.savingsMax, params.currentSavings)}
+          step={bounds.savingsStep}
+          format={fmt}
         />
         <SliderField
           label="Expected Return"
@@ -268,17 +341,17 @@ function ScenarioPanel({
         />
         <SliderField
           label="Lumpsum"
-          icon={<IndianRupee className="w-3 h-3" />}
+          icon={<MoneyIcon className="w-3 h-3" />}
           value={params.lumpsum}
           onChange={(v) => set("lumpsum", v)}
           min={0}
-          max={10000000}
-          step={50000}
-          format={(v) => formatCompact(v)}
+          max={Math.max(bounds.lumpsumMax, params.lumpsum)}
+          step={bounds.lumpsumStep}
+          format={fmt}
         />
         <SliderField
           label="EMI/month"
-          icon={<IndianRupee className="w-3 h-3" />}
+          icon={<MoneyIcon className="w-3 h-3" />}
           value={params.emiPerMonth}
           onChange={(v) =>
             onChange({
@@ -291,9 +364,9 @@ function ScenarioPanel({
             })
           }
           min={0}
-          max={200000}
-          step={1000}
-          format={(v) => formatCompact(v)}
+          max={Math.max(bounds.emiMax, params.emiPerMonth)}
+          step={bounds.emiStep}
+          format={fmt}
         />
         {params.emiPerMonth > 0 && (
           <SliderField
@@ -348,6 +421,11 @@ function SliderField({
 
 export default function WhatIfPage() {
   const { user } = useAuth({ redirectOnUnauthenticated: true });
+  const { currency, fromINR } = useDisplayCurrency();
+  const bounds = SLIDER_BOUNDS[currency];
+  const presets = useMemo(() => getPresets(currency), [currency]);
+  const fmt = useCallback((v: number) => formatMoneyCompact(v, currency), [currency]);
+
   const { data: userProfile, isLoading: profileLoading } = trpc.profile.getUserProfile.useQuery(
     undefined,
     { enabled: !!user },
@@ -355,23 +433,28 @@ export default function WhatIfPage() {
   const { data: financialProfile, isLoading: fpLoading } =
     trpc.profile.getFinancialProfile.useQuery(undefined, { enabled: !!user });
 
-  // Seed base scenario from user's actual data when available
+  // Seed base scenario from user's actual data converted into the active base currency
   const baseFromProfile = useMemo<Partial<ScenarioParams>>(() => {
-    const overrides: Partial<ScenarioParams> = {};
+    const overrides: Partial<ScenarioParams> = {
+      monthlyIncome: bounds.defaultIncome,
+      monthlyExpenses: bounds.defaultExpenses,
+      currentSavings: bounds.defaultSavings,
+      monthlySip: bounds.defaultSip,
+    };
     if (userProfile?.age) overrides.currentAge = userProfile.age;
     if (financialProfile) {
       const fp = financialProfile;
-      if (fp.monthlyIncome) overrides.monthlyIncome = Number(fp.monthlyIncome);
-      if (fp.monthlyExpenses) overrides.monthlyExpenses = Number(fp.monthlyExpenses);
-      const totalSavings =
+      if (fp.monthlyIncome) overrides.monthlyIncome = Math.round(fromINR(fp.monthlyIncome));
+      if (fp.monthlyExpenses) overrides.monthlyExpenses = Math.round(fromINR(fp.monthlyExpenses));
+      const totalSavingsInr =
         Number(fp.totalAssets || 0) - Number(fp.totalLiabilities || 0);
-      if (totalSavings > 0) overrides.currentSavings = totalSavings;
+      if (totalSavingsInr > 0) overrides.currentSavings = Math.round(fromINR(totalSavingsInr));
       if (fp.planningHorizon) overrides.horizonYears = fp.planningHorizon;
       if (fp.inflationScenario === "low") overrides.inflationRate = 4;
       else if (fp.inflationScenario === "high") overrides.inflationRate = 8;
     }
     return overrides;
-  }, [userProfile, financialProfile]);
+  }, [userProfile, financialProfile, fromINR, bounds]);
 
   const [scenarios, setScenarios] = useState<ScenarioParams[]>([
     defaultParams({ ...baseFromProfile, name: "Base Case", color: SCENARIO_COLORS[0] }),
@@ -379,16 +462,17 @@ export default function WhatIfPage() {
       ...baseFromProfile,
       name: "Optimistic",
       color: SCENARIO_COLORS[1],
-      monthlySip: (baseFromProfile.monthlyIncome ?? 100000) * 0.25,
+      monthlySip: Math.round((baseFromProfile.monthlyIncome ?? bounds.defaultIncome) * 0.25),
       sipStepUp: 15,
       expectedReturn: 14,
     }),
   ]);
 
-  // Re-seed once when both profile queries finish loading
-  const [seeded, setSeeded] = useState(false);
+  // Re-seed whenever profile finishes loading OR user switches INR <-> USD
+  const [seededKey, setSeededKey] = useState<string | null>(null);
+  const currentSeedKey = `${currency}-${profileLoading ? "p" : "1"}-${fpLoading ? "f" : "1"}`;
   useEffect(() => {
-    if (profileLoading || fpLoading || seeded || (!userProfile && !financialProfile)) return;
+    if (profileLoading || fpLoading || seededKey === currentSeedKey) return;
     const frameId = requestAnimationFrame(() => {
       setScenarios([
         defaultParams({ ...baseFromProfile, name: "Base Case", color: SCENARIO_COLORS[0] }),
@@ -396,15 +480,15 @@ export default function WhatIfPage() {
           ...baseFromProfile,
           name: "Optimistic",
           color: SCENARIO_COLORS[1],
-          monthlySip: Math.round((baseFromProfile.monthlyIncome ?? 100000) * 0.25),
+          monthlySip: Math.round((baseFromProfile.monthlyIncome ?? bounds.defaultIncome) * 0.25),
           sipStepUp: 15,
           expectedReturn: 14,
         }),
       ]);
-      setSeeded(true);
+      setSeededKey(currentSeedKey);
     });
     return () => cancelAnimationFrame(frameId);
-  }, [profileLoading, fpLoading, seeded, userProfile, financialProfile, baseFromProfile]);
+  }, [profileLoading, fpLoading, seededKey, currentSeedKey, baseFromProfile, bounds.defaultIncome]);
 
   const projections = useMemo(
     () => scenarios.map((s) => ({ params: s, data: projectScenario(s) })),
@@ -432,7 +516,7 @@ export default function WhatIfPage() {
   }, []);
 
   const addPreset = useCallback(
-    (preset: (typeof PRESETS)[number]) => {
+    (preset: { label: string; desc: string; overrides: Partial<ScenarioParams> }) => {
       if (scenarios.length >= 6) return;
       setScenarios((prev) => [
         ...prev,
@@ -458,8 +542,6 @@ export default function WhatIfPage() {
     const rows: any[] = [];
     for (let y = 1; y <= maxYears; y++) {
       const row: any = { year: y };
-      // Key by scenario index, not name — duplicate names would otherwise
-      // overwrite each other's series in the chart.
       projections.forEach((proj, i) => {
         const point = proj.data.find((d) => d.year === y);
         row[`s${i}`] = point?.netWorth ?? null;
@@ -494,10 +576,10 @@ export default function WhatIfPage() {
           <div>
             <h1 className="text-2xl font-bold text-[#0f1a2e] flex items-center gap-2">
               <GitCompareArrows className="w-6 h-6 text-[#d4a843]" />
-              What-If Scenarios
+              What-If Scenarios ({currency})
             </h1>
             <p className="text-muted-foreground mt-1">
-              Compare up to 6 financial scenarios side-by-side
+              Compare up to 6 financial scenarios side-by-side in {currency}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -526,7 +608,7 @@ export default function WhatIfPage() {
 
       {/* Quick presets */}
       <div className="flex gap-2 flex-wrap">
-        {PRESETS.map((preset) => (
+        {presets.map((preset) => (
           <button
             key={preset.label}
             onClick={() => addPreset(preset)}
@@ -548,17 +630,17 @@ export default function WhatIfPage() {
                 <p className="font-medium text-sm truncate">{s.name}</p>
                 <div>
                   <p className="text-xs text-muted-foreground">Final Corpus</p>
-                  <p className="text-base font-bold">{formatCompact(s.finalCorpus)}</p>
+                  <p className="text-base font-bold">{fmt(s.finalCorpus)}</p>
                   {i > 0 && <DiffBadge base={baseSummary.finalCorpus} compare={s.finalCorpus} />}
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">At Retirement</p>
-                  <p className="text-sm font-semibold">{formatCompact(s.retirementCorpus)}</p>
+                  <p className="text-sm font-semibold">{fmt(s.retirementCorpus)}</p>
                   {i > 0 && <DiffBadge base={baseSummary.retirementCorpus} compare={s.retirementCorpus} />}
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Total SIP Invested</p>
-                  <p className="text-sm">{formatCompact(s.totalSipInvested)}</p>
+                  <p className="text-sm">{fmt(s.totalSipInvested)}</p>
                 </div>
                 {s.corpusDepletionAge && (
                   <Badge variant="destructive" className="text-[10px]">
@@ -573,7 +655,6 @@ export default function WhatIfPage() {
 
       {/* Charts + Parameter panels */}
       <div className="grid lg:grid-cols-3 gap-6">
-        {/* Charts (2/3 width) */}
         <div className="lg:col-span-2 space-y-4">
           <Tabs defaultValue="networth">
             <TabsList>
@@ -584,7 +665,7 @@ export default function WhatIfPage() {
             <TabsContent value="networth">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base">Net Worth Projection</CardTitle>
+                  <CardTitle className="text-base">Net Worth Projection ({currency})</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="h-[400px]">
@@ -596,8 +677,8 @@ export default function WhatIfPage() {
                           tick={{ fontSize: 12 }}
                           label={{ value: "Years", position: "insideBottom", offset: -5 }}
                         />
-                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCompact(v)} />
-                        <ReTooltip content={<CustomTooltip />} />
+                        <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => fmt(v)} />
+                        <ReTooltip content={<CustomTooltip currency={currency} />} />
                         <Legend />
                         {scenarios.map((s, i) => (
                           <Line
@@ -621,7 +702,7 @@ export default function WhatIfPage() {
             <TabsContent value="table">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base">Year-wise Comparison</CardTitle>
+                  <CardTitle className="text-base">Year-wise Comparison ({currency})</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="max-h-[400px] overflow-auto">
@@ -646,7 +727,7 @@ export default function WhatIfPage() {
                                 const point = proj.data.find((d) => d.year === y);
                                 return (
                                   <td key={i} className="text-right font-medium">
-                                    {point ? formatCompact(point.netWorth) : "—"}
+                                    {point ? fmt(point.netWorth) : "—"}
                                   </td>
                                 );
                               })}
@@ -680,7 +761,7 @@ export default function WhatIfPage() {
                   </thead>
                   <tbody>
                     {[
-                      { label: "Monthly SIP", key: "monthlySip", fmt: formatCompact },
+                      { label: "Monthly SIP", key: "monthlySip", fmt },
                       { label: "Expected Return", key: "expectedReturn", fmt: (v: number) => `${v}%` },
                       { label: "Inflation Rate", key: "inflationRate", fmt: (v: number) => `${v}%` },
                       { label: "Retirement Age", key: "retirementAge", fmt: (v: number) => `${v}` },
@@ -699,7 +780,7 @@ export default function WhatIfPage() {
                       <td className="py-1.5 text-muted-foreground">Final Corpus</td>
                       {summaries.map((s, i) => (
                         <td key={i} className="text-right font-bold" style={{ color: s.color }}>
-                          {formatCompact(s.finalCorpus)}
+                          {fmt(s.finalCorpus)}
                         </td>
                       ))}
                     </tr>
@@ -707,14 +788,14 @@ export default function WhatIfPage() {
                       <td className="py-1.5 text-muted-foreground">Retirement Corpus</td>
                       {summaries.map((s, i) => (
                         <td key={i} className="text-right font-semibold">
-                          {formatCompact(s.retirementCorpus)}
+                          {fmt(s.retirementCorpus)}
                         </td>
                       ))}
                     </tr>
                     <tr>
                       <td className="py-1.5 text-muted-foreground">Peak Net Worth</td>
                       {summaries.map((s, i) => (
-                        <td key={i} className="text-right">{formatCompact(s.peakNetWorth)}</td>
+                        <td key={i} className="text-right">{fmt(s.peakNetWorth)}</td>
                       ))}
                     </tr>
                   </tbody>
@@ -724,7 +805,7 @@ export default function WhatIfPage() {
           </Card>
         </div>
 
-        {/* Scenario parameter panels (1/3 width, scrollable) */}
+        {/* Scenario parameter panels */}
         <div className="space-y-4 max-h-[calc(100vh-200px)] overflow-y-auto pr-1">
           {scenarios.map((s, i) => (
             <ScenarioPanel
@@ -735,6 +816,7 @@ export default function WhatIfPage() {
               onDuplicate={() => duplicateScenario(i)}
               canRemove={scenarios.length > 1}
               index={i}
+              currency={currency}
             />
           ))}
         </div>

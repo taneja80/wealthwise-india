@@ -22,14 +22,7 @@ import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { navGroups } from "@/lib/nav";
 import { useDisplayCurrency } from "@/providers/currency";
-import { DISPLAY_CURRENCIES } from "@/lib/format";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { CALCULATION_BASE_CURRENCIES } from "@contracts/constants";
 
 function NavLinkList({
   onNavigate,
@@ -203,19 +196,27 @@ export function Navigation() {
         <div className="p-4 border-t border-white/10 space-y-1">
           <div className="flex items-center gap-2 px-3 py-1.5 mb-1">
             <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-xs text-slate-400">Display</span>
-            <Select value={currency} onValueChange={setCurrency}>
-              <SelectTrigger className="ml-auto h-7 w-24 border-white/15 bg-white/5 text-xs text-white">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {DISPLAY_CURRENCIES.map((c) => (
-                  <SelectItem key={c.code} value={c.code}>
-                    {c.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <span className="text-xs text-slate-400">Calc Base</span>
+            <div
+              role="group"
+              aria-label="Calculation currency"
+              className="ml-auto inline-flex rounded-md border border-white/15 bg-white/5 p-0.5"
+            >
+              {CALCULATION_BASE_CURRENCIES.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setCurrency(code)}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                    currency === code
+                      ? "bg-[#d4a843] text-[#0f1a2e]"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {code === "INR" ? "₹ INR" : "$ USD"}
+                </button>
+              ))}
+            </div>
           </div>
           <button
             onClick={() => setCmdOpen(true)}
@@ -256,18 +257,26 @@ export function Navigation() {
             <span className="font-bold text-sm">WealthWise</span>
           </Link>
           <div className="flex items-center gap-1">
-            <Select value={currency} onValueChange={setCurrency}>
-              <SelectTrigger className="h-7 w-[74px] border-white/15 bg-white/5 text-[11px] text-white px-2">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {DISPLAY_CURRENCIES.map((c) => (
-                  <SelectItem key={c.code} value={c.code}>
-                    {c.code}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div
+              role="group"
+              aria-label="Calculation currency"
+              className="inline-flex rounded-md border border-white/15 bg-white/5 p-0.5 mr-1"
+            >
+              {CALCULATION_BASE_CURRENCIES.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setCurrency(code)}
+                  className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors ${
+                    currency === code
+                      ? "bg-[#d4a843] text-[#0f1a2e]"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
             <Button variant="ghost" size="icon" className="text-white" onClick={() => setCmdOpen(true)}>
               <Search className="w-4 h-4" />
             </Button>

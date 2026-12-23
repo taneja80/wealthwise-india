@@ -8,8 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { motion } from "framer-motion";
-import { Users, Plus, Pencil, Trash2, IndianRupee, Wallet } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import { Users, Plus, Pencil, Trash2, IndianRupee, DollarSign, Wallet } from "lucide-react";
+import { useDisplayCurrency } from "@/providers/currency";
 import { toast } from "sonner";
 
 const RELATION_LABELS: Record<string, string> = {
@@ -31,6 +31,8 @@ const RELATION_COLORS: Record<string, string> = {
 export default function FamilyPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const { currency, symbol, format, fromINR, toINR } = useDisplayCurrency();
+  const MoneyIcon = currency === "USD" ? DollarSign : IndianRupee;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState({
@@ -84,10 +86,10 @@ export default function FamilyPage() {
       name: form.name,
       relation: form.relation as "self" | "spouse" | "parent" | "child" | "sibling",
       age: form.age !== "" ? Number(form.age) : null,
-      monthlyIncome: Number(form.monthlyIncome) || 0,
-      monthlyExpenses: Number(form.monthlyExpenses) || 0,
-      totalAssets: Number(form.totalAssets) || 0,
-      totalLiabilities: Number(form.totalLiabilities) || 0,
+      monthlyIncome: Math.round(toINR(Number(form.monthlyIncome) || 0) * 100) / 100,
+      monthlyExpenses: Math.round(toINR(Number(form.monthlyExpenses) || 0) * 100) / 100,
+      totalAssets: Math.round(toINR(Number(form.totalAssets) || 0) * 100) / 100,
+      totalLiabilities: Math.round(toINR(Number(form.totalLiabilities) || 0) * 100) / 100,
       notes: form.notes ? form.notes : null,
     };
     if (editingId !== null) {
@@ -106,7 +108,7 @@ export default function FamilyPage() {
               <Users className="w-6 h-6 text-[#d4a843]" />
               Family Finances
             </h1>
-            <p className="text-muted-foreground mt-1">Track finances for your family on a single account</p>
+            <p className="text-muted-foreground mt-1">Track finances for your family on a single account ({currency})</p>
           </div>
           <Dialog
             open={dialogOpen}
@@ -146,21 +148,21 @@ export default function FamilyPage() {
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-2">
-                    <Label>Monthly Income (₹)</Label>
+                    <Label>Monthly Income ({symbol})</Label>
                     <Input type="number" placeholder="0" value={form.monthlyIncome} onChange={(e) => setForm({ ...form, monthlyIncome: e.target.value })} />
                   </div>
                   <div className="space-y-2">
-                    <Label>Monthly Expenses (₹)</Label>
+                    <Label>Monthly Expenses ({symbol})</Label>
                     <Input type="number" placeholder="0" value={form.monthlyExpenses} onChange={(e) => setForm({ ...form, monthlyExpenses: e.target.value })} />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-2">
-                    <Label>Total Assets (₹)</Label>
+                    <Label>Total Assets ({symbol})</Label>
                     <Input type="number" placeholder="0" value={form.totalAssets} onChange={(e) => setForm({ ...form, totalAssets: e.target.value })} />
                   </div>
                   <div className="space-y-2">
-                    <Label>Total Liabilities (₹)</Label>
+                    <Label>Total Liabilities ({symbol})</Label>
                     <Input type="number" placeholder="0" value={form.totalLiabilities} onChange={(e) => setForm({ ...form, totalLiabilities: e.target.value })} />
                   </div>
                 </div>
@@ -183,9 +185,9 @@ export default function FamilyPage() {
       {summary && summary.memberCount > 0 && (
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { label: "Family Net Worth", value: formatCurrency(summary.netWorth), color: "text-emerald-600", bg: "bg-emerald-50", icon: Wallet },
-            { label: "Combined Income", value: formatCurrency(summary.totalMonthlyIncome) + "/mo", color: "text-[#d4a843]", bg: "bg-[#d4a843]/10", icon: IndianRupee },
-            { label: "Combined Expenses", value: formatCurrency(summary.totalMonthlyExpenses) + "/mo", color: "text-red-500", bg: "bg-red-50", icon: IndianRupee },
+            { label: "Family Net Worth", value: format(summary.netWorth), color: "text-emerald-600", bg: "bg-emerald-50", icon: Wallet },
+            { label: "Combined Income", value: format(summary.totalMonthlyIncome) + "/mo", color: "text-[#d4a843]", bg: "bg-[#d4a843]/10", icon: MoneyIcon },
+            { label: "Combined Expenses", value: format(summary.totalMonthlyExpenses) + "/mo", color: "text-red-500", bg: "bg-red-50", icon: MoneyIcon },
             { label: "Family Members", value: String(summary.memberCount), color: "text-blue-600", bg: "bg-blue-50", icon: Users },
           ].map((s) => {
             const Icon = s.icon;
@@ -242,10 +244,10 @@ export default function FamilyPage() {
                           name: m.name,
                           relation: m.relation,
                           age: m.age != null ? String(m.age) : "",
-                          monthlyIncome: String(Number(m.monthlyIncome ?? 0)),
-                          monthlyExpenses: String(Number(m.monthlyExpenses ?? 0)),
-                          totalAssets: String(Number(m.totalAssets ?? 0)),
-                          totalLiabilities: String(Number(m.totalLiabilities ?? 0)),
+                          monthlyIncome: String(Math.round(fromINR(m.monthlyIncome ?? 0))),
+                          monthlyExpenses: String(Math.round(fromINR(m.monthlyExpenses ?? 0))),
+                          totalAssets: String(Math.round(fromINR(m.totalAssets ?? 0))),
+                          totalLiabilities: String(Math.round(fromINR(m.totalLiabilities ?? 0))),
                           notes: m.notes ?? "",
                         });
                         setDialogOpen(true);
@@ -267,19 +269,19 @@ export default function FamilyPage() {
                 <div className="grid grid-cols-2 gap-2 text-sm">
                   <div>
                     <p className="text-xs text-muted-foreground">Income</p>
-                    <p className="font-medium">{formatCurrency(Number(m.monthlyIncome))}/mo</p>
+                    <p className="font-medium">{format(Number(m.monthlyIncome))}/mo</p>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Expenses</p>
-                    <p className="font-medium">{formatCurrency(Number(m.monthlyExpenses))}/mo</p>
+                    <p className="font-medium">{format(Number(m.monthlyExpenses))}/mo</p>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Assets</p>
-                    <p className="font-medium text-emerald-600">{formatCurrency(Number(m.totalAssets))}</p>
+                    <p className="font-medium text-emerald-600">{format(Number(m.totalAssets))}</p>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Liabilities</p>
-                    <p className="font-medium text-red-500">{formatCurrency(Number(m.totalLiabilities))}</p>
+                    <p className="font-medium text-red-500">{format(Number(m.totalLiabilities))}</p>
                   </div>
                 </div>
                 {m.notes && <p className="text-xs text-muted-foreground mt-2 italic">{m.notes}</p>}

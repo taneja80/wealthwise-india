@@ -11,7 +11,8 @@ import {
   PieChart as RePieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip, Legend,
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
 } from "recharts";
-import { formatCurrency, formatCompact } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 import { toast } from "sonner";
 
 const CATEGORIES = [
@@ -38,6 +39,7 @@ const PIE_COLORS = [
 export default function ExpensesPage() {
   useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const { currency, symbol, format, formatCompact, fromINR, toINR } = useDisplayCurrency();
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(
     `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
@@ -46,27 +48,39 @@ export default function ExpensesPage() {
   const { data: existing } = trpc.expense.list.useQuery({ month: selectedMonth });
   const { data: trend } = trpc.expense.trend.useQuery({ months: 6 });
 
-  const [draftAmounts, setDraftAmounts] = useState<Record<string, string>>({});
+  const [draftState, setDraftState] = useState<{
+    month: string;
+    currency: string;
+    amounts: Record<string, string>;
+  }>({ month: selectedMonth, currency, amounts: {} });
 
-  // Sync form with server data when it loads
-  const initializedMonth = useMemo(() => {
-    if (!existing) return null;
+  const activeDrafts = useMemo(
+    () =>
+      draftState.month === selectedMonth && draftState.currency === currency
+        ? draftState.amounts
+        : {},
+    [draftState, selectedMonth, currency],
+  );
+
+  // Sync form with server data converted into the active base currency
+  const initializedVals = useMemo(() => {
+    if (!existing) return {};
     const vals: Record<string, string> = {};
     for (const row of existing) {
-      vals[row.category] = String(Number(row.amount));
+      vals[row.category] = String(Math.round(fromINR(row.amount)));
     }
-    return { month: selectedMonth, vals };
-  }, [existing, selectedMonth]);
+    return vals;
+  }, [existing, fromINR]);
 
   const currentAmounts = useMemo(
-    () => ({ ...(initializedMonth?.vals ?? {}), ...draftAmounts }),
-    [initializedMonth, draftAmounts],
+    () => ({ ...initializedVals, ...activeDrafts }),
+    [initializedVals, activeDrafts],
   );
 
   const upsertMutation = trpc.expense.upsert.useMutation({
     onSuccess: () => {
       toast.success("Expenses saved");
-      setDraftAmounts({});
+      setDraftState({ month: selectedMonth, currency, amounts: {} });
       utils.expense.list.invalidate();
       utils.expense.trend.invalidate();
     },
@@ -78,11 +92,12 @@ export default function ExpensesPage() {
       .filter((c) => Number(currentAmounts[c.key]) > 0)
       .map((c) => ({
         category: c.key,
-        amount: Number(currentAmounts[c.key]),
+        amount: Math.round(toINR(Number(currentAmounts[c.key])) * 100) / 100,
       }));
     upsertMutation.mutate({ month: selectedMonth, categories });
   };
 
+  // Draft totals and pieData are already denominated in `currency` (do NOT double-convert!)
   const totalExpenses = CATEGORIES.reduce((s, c) => s + (Number(currentAmounts[c.key]) || 0), 0);
 
   const pieData = CATEGORIES
@@ -104,7 +119,7 @@ export default function ExpensesPage() {
           Expense Breakdown
         </h1>
         <p className="text-muted-foreground mt-1">
-          Categorize your monthly expenses for better budgeting insights
+          Categorize your monthly expenses in {currency} ({symbol}) for better budgeting insights
         </p>
       </motion.div>
 
@@ -116,7 +131,10 @@ export default function ExpensesPage() {
           return (
             <button
               key={m}
-              onClick={() => { setSelectedMonth(m); setDraftAmounts({}); }}
+              onClick={() => {
+                setSelectedMonth(m);
+                setDraftState({ month: m, currency, amounts: {} });
+              }}
               className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
                 selectedMonth === m
                   ? "bg-[#0f1a2e] text-white"
@@ -135,8 +153,10 @@ export default function ExpensesPage() {
           <Card>
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between">
-                <CardTitle className="text-base">Monthly Expenses</CardTitle>
-                <span className="text-sm font-semibold text-[#d4a843]">{formatCurrency(totalExpenses)}</span>
+                <CardTitle className="text-base">Monthly Expenses ({currency})</CardTitle>
+                <span className="text-sm font-semibold text-[#d4a843]">
+                  {formatMoney(totalExpenses, currency)}
+                </span>
               </div>
             </CardHeader>
             <CardContent>
@@ -150,7 +170,13 @@ export default function ExpensesPage() {
                       placeholder="0"
                       className="w-28 h-8 text-sm text-right"
                       value={currentAmounts[cat.key] ?? ""}
-                      onChange={(e) => setDraftAmounts((prev) => ({ ...prev, [cat.key]: e.target.value }))}
+                      onChange={(e) =>
+                        setDraftState({
+                          month: selectedMonth,
+                          currency,
+                          amounts: { ...activeDrafts, [cat.key]: e.target.value },
+                        })
+                      }
                     />
                   </div>
                 ))}
@@ -169,7 +195,7 @@ export default function ExpensesPage() {
 
         {/* Charts */}
         <motion.div initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} className="lg:col-span-3 space-y-4">
-          {/* Pie chart */}
+          {/* Pie chart (uses draft base-currency values -> formatMoney) */}
           {pieData.length > 0 && (
             <Card>
               <CardHeader className="pb-2">
@@ -199,7 +225,7 @@ export default function ExpensesPage() {
                         formatter={(value: string | number | readonly (string | number)[] | undefined, name: string | number | undefined) => {
                           const nextValue = Array.isArray(value) ? value[0] : value;
                           const numeric = typeof nextValue === "number" ? nextValue : Number(nextValue ?? 0);
-                          return [formatCurrency(numeric), String(name ?? "Total")];
+                          return [formatMoney(numeric, currency), String(name ?? "Total")];
                         }}
                       />
                       <Legend
@@ -212,13 +238,13 @@ export default function ExpensesPage() {
             </Card>
           )}
 
-          {/* Trend chart */}
+          {/* Trend chart (server-backed canonical INR -> use format/formatCompact) */}
           {trend && trend.length >= 2 && (
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base flex items-center gap-2">
                   <BarChart3 className="w-4 h-4 text-[#d4a843]" />
-                  Monthly Trend
+                  Monthly Trend ({currency})
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -234,12 +260,17 @@ export default function ExpensesPage() {
                           return d.toLocaleDateString("en-IN", { month: "short" });
                         }}
                       />
-                      <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCompact(v)} />
-                      <ReTooltip formatter={(value: string | number | readonly (string | number)[] | undefined) => {
-                        const nextValue = Array.isArray(value) ? value[0] : value;
-                        const numeric = typeof nextValue === "number" ? nextValue : Number(nextValue ?? 0);
-                        return [formatCurrency(numeric), "Total"];
-                      }} />
+                      <YAxis
+                        tick={{ fontSize: 11 }}
+                        tickFormatter={(v) => formatCompact(Number(v))}
+                      />
+                      <ReTooltip
+                        formatter={(value: string | number | readonly (string | number)[] | undefined) => {
+                          const nextValue = Array.isArray(value) ? value[0] : value;
+                          const numeric = typeof nextValue === "number" ? nextValue : Number(nextValue ?? 0);
+                          return [format(numeric), "Total"];
+                        }}
+                      />
                       <Bar dataKey="total" fill="#d4a843" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>

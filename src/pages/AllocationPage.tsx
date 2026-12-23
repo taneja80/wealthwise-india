@@ -16,7 +16,7 @@ import { RebalanceCalculator } from "@/components/RebalanceCalculator";
 import { motion } from "framer-motion";
 import { RefreshCw, Target, TrendingUp, AlertCircle, Info, Upload } from "lucide-react";
 import { PieChart as RePieChart, Pie, Cell, ResponsiveContainer, Tooltip as ReTooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
-import { formatCurrency } from "@/lib/format";
+import { useDisplayCurrency } from "@/providers/currency";
 import { toast } from "sonner";
 
 type AllocationRow = {
@@ -96,6 +96,7 @@ const riskLabels: Record<string, { label: string; color: string; bg: string; too
 export default function AllocationPage() {
   const { user } = useAuth({ redirectOnUnauthenticated: true });
   const utils = trpc.useUtils();
+  const { format } = useDisplayCurrency();
   const autoGenerateAttempted = useRef(false);
 
   const { data: storedAllocations, isLoading } = trpc.allocation.get.useQuery(undefined, {
@@ -286,7 +287,7 @@ export default function AllocationPage() {
                           </Pie>
                           <ReTooltip
                             formatter={(value: unknown, name: unknown) => [
-                              formatCurrency(value as number),
+                              format(value as number),
                               name as string,
                             ]}
                           />
@@ -350,7 +351,7 @@ export default function AllocationPage() {
                                   </div>
                                   <div className="flex items-center justify-between mt-1">
                                     <span className="text-xs text-muted-foreground">
-                                      {formatCurrency(item.recommendedAmount)}
+                                      {format(item.recommendedAmount)}
                                     </span>
                                     <span className="text-xs text-emerald-600">
                                       {Number(item.expectedReturn).toFixed(1)}% expected return
@@ -362,7 +363,7 @@ export default function AllocationPage() {
                             <TooltipContent side="bottom" className="max-w-xs text-xs">
                               <p className="font-medium">{assetClassLabels[item.assetClass]}</p>
                               <p>{assetClassTooltips[item.assetClass]}</p>
-                              <p className="mt-1 text-[#d4a843]">Recommended: {formatCurrency(item.recommendedAmount)}</p>
+                              <p className="mt-1 text-[#d4a843]">Recommended: {format(item.recommendedAmount)}</p>
                             </TooltipContent>
                           </Tooltip>
                         );
@@ -472,7 +473,7 @@ export default function AllocationPage() {
                               <div>
                                 <h3 className="font-semibold text-[#0f1a2e]">{goal.name}</h3>
                                 <p className="text-xs text-muted-foreground">
-                                  {goal.timelineYears} years · {formatCurrency(goal.targetAmount)} target
+                                  {goal.timelineYears} years · {format(goal.targetAmount)} target
                                 </p>
                               </div>
                             </div>
@@ -504,7 +505,7 @@ export default function AllocationPage() {
                                     </div>
                                     <div className="flex items-center justify-between">
                                       <span className="text-sm text-muted-foreground">
-                                        {formatCurrency(alloc.recommendedAmount)}
+                                        {format(alloc.recommendedAmount)}
                                       </span>
                                       <span className="text-sm font-semibold text-[#d4a843]">
                                         {Number(alloc.allocationPercent).toFixed(0)}%
@@ -521,7 +522,7 @@ export default function AllocationPage() {
                                 <TooltipContent side="bottom" className="max-w-xs text-xs">
                                   <p className="font-medium">{assetClassLabels[alloc.assetClass]}</p>
                                   <p>{assetClassTooltips[alloc.assetClass]}</p>
-                                  <p className="mt-1">Recommended amount: {formatCurrency(alloc.recommendedAmount)}</p>
+                                  <p className="mt-1">Recommended amount: {format(alloc.recommendedAmount)}</p>
                                   <p>Expected return: {alloc.expectedReturn}%</p>
                                 </TooltipContent>
                               </Tooltip>
